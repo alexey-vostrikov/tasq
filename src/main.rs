@@ -318,6 +318,12 @@ enum Command {
         /// How many records to show
         #[arg(long, default_value_t = 20)]
         limit: i64,
+        /// Only this entity: node, comment, note, template, batch, import
+        #[arg(long)]
+        entity: Option<String>,
+        /// Only this action: create, update, transition, claim, release, ...
+        #[arg(long)]
+        action: Option<String>,
     },
     /// Status history of one node: when it changed and why
     History {
@@ -2484,9 +2490,21 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             }
         }
 
-        Command::Log { limit } => {
+        Command::Log {
+            limit,
+            entity,
+            action,
+        } => {
             let (conn, project) = open_reading(cli.db.as_deref(), cli.project.as_deref())?;
-            let records = activity::recent(&conn, project.id, *limit)?;
+            let records = activity::recent_filtered(
+                &conn,
+                project.id,
+                *limit,
+                activity::Filter {
+                    entity: entity.as_deref(),
+                    action: action.as_deref(),
+                },
+            )?;
             if cli.json {
                 print_json(&records);
                 return Ok(ExitCode::SUCCESS);
@@ -2504,9 +2522,11 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     (Some(summary), true) => summary.to_string(),
                     (None, _) => change,
                 };
+                // Сущность отдельной колонкой: без неё `create` у узла и у комментария —
+                // одна и та же строка, и по логу нельзя посчитать ни то, ни другое.
                 println!(
-                    "{} {:<10} {:<12} {}",
-                    record.created_at, record.action, target, detail
+                    "{} {:<8} {:<10} {:<12} {}",
+                    record.created_at, record.entity_type, record.action, target, detail
                 );
             }
             Ok(ExitCode::SUCCESS)

@@ -91,6 +91,22 @@ pub const OPERATIONS: &[Operation] = &[
         summary: "Recent changes: what happened and when",
         args: &[
             Arg {
+                name: "action",
+                kind: Kind::Str,
+                required: false,
+                description: "Only this action",
+                cli: CliName::Same,
+            },
+            Arg {
+                name: "entity",
+                kind: Kind::Str,
+                required: false,
+                // Без этого фильтра `create` у узла и у комментария неотличимы, и подсчёт
+                // «сколько создано» завышен вдвое — это и было исходной жалобой.
+                description: "Only this entity, e.g. node or comment",
+                cli: CliName::Same,
+            },
+            Arg {
                 name: "limit",
                 kind: Kind::Int,
                 required: false,
@@ -101,7 +117,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -133,7 +149,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -165,7 +181,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -204,7 +220,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -229,7 +245,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -277,7 +293,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -351,7 +367,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -403,7 +419,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -428,7 +444,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -526,7 +542,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -565,7 +581,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -604,7 +620,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -629,7 +645,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -689,7 +705,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -798,7 +814,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -830,7 +846,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -885,7 +901,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -917,7 +933,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1071,7 +1087,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1110,7 +1126,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1169,7 +1185,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1227,7 +1243,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1259,7 +1275,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -1284,7 +1300,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -1320,7 +1336,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1345,7 +1361,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1369,7 +1385,7 @@ pub const OPERATIONS: &[Operation] = &[
             name: "project",
             kind: Kind::Str,
             required: false,
-            description: "Project key; default: the session project",
+            description: "Project key; default: session",
             cli: CliName::Same,
         }],
         cli_only: &[],
@@ -1407,7 +1423,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -1473,7 +1489,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1512,7 +1528,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -1551,7 +1567,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1579,7 +1595,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1614,7 +1630,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1662,7 +1678,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1687,7 +1703,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1726,7 +1742,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1765,7 +1781,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1797,7 +1813,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],
@@ -1814,7 +1830,7 @@ pub const OPERATIONS: &[Operation] = &[
             name: "project",
             kind: Kind::Str,
             required: false,
-            description: "Project key; default: the session project",
+            description: "Project key; default: session",
             cli: CliName::Same,
         }],
         cli_only: &[],
@@ -1845,7 +1861,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
             Arg {
@@ -1920,7 +1936,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: the session project",
+                description: "Project key; default: session",
                 cli: CliName::Same,
             },
         ],

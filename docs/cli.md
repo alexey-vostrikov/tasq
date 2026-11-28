@@ -251,6 +251,8 @@ tasq log [ОПЦИИ]
 | флаг | значение | по умолчанию | описание |
 | --- | --- | --- | --- |
 | `--limit` | `LIMIT` | `20` | How many records to show |
+| `--entity` | `ENTITY` | — | Only this entity: node, comment, note, template, batch, import |
+| `--action` | `ACTION` | — | Only this action: create, update, transition, claim, release, ... |
 
 ## `history`
 

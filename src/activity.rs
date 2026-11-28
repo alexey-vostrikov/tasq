@@ -78,6 +78,13 @@ pub struct Record {
     pub id: i64,
     pub node_id: Option<i64>,
     pub dot_id: Option<String>,
+    /// Что именно изменилось: `node`, `comment`, `note`, `template`, `batch`, `import`.
+    ///
+    /// Без него журнал нечитаем: `create` у узла и у комментария — одно слово, и отчёт
+    /// «сколько создано» без этой колонки завышен в 2–2,4 раза (ZSTD: 78 `create` на 32 узла,
+    /// из них 46 — комментарии). Колонка в базе была всегда; её не было в выдаче, поэтому
+    /// отличить события можно было только зная схему.
+    pub entity_type: String,
     pub action: String,
     pub field_name: Option<String>,
     pub old_value: Option<String>,
@@ -87,33 +94,66 @@ pub struct Record {
     pub created_at: String,
 }
 
-/// Последние записи проекта (свежие первыми).
+/// Что показать из журнала: сущность и действие, каждое необязательно.
+///
+/// Отдельной структурой, а не двумя `Option<&str>` подряд: у вызывающего они одинакового типа,
+/// и перепутать местами `entity` с `action` было бы слишком легко для ошибки, которую никто не
+/// заметит — оба фильтра просто вернут пусто.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Filter<'a> {
+    pub entity: Option<&'a str>,
+    pub action: Option<&'a str>,
+}
+
+/// Последние записи проекта без фильтра (свежие первыми).
+///
+/// Отдельная функция, а не значение по умолчанию у параметра: у Rust их нет, а `Filter::default()`
+/// в семи вызовах из десяти — шум. Короткая форма нужна и тестам: они спрашивают «что записалось»,
+/// а не «что записалось про узлы».
 pub fn recent(conn: &Connection, project_id: i64, limit: i64) -> Result<Vec<Record>> {
+    recent_filtered(conn, project_id, limit, Filter::default())
+}
+
+/// Последние записи проекта с отбором по сущности и действию.
+pub fn recent_filtered(
+    conn: &Connection,
+    project_id: i64,
+    limit: i64,
+    filter: Filter<'_>,
+) -> Result<Vec<Record>> {
     // Источник — объединение с архивом: «последние записи» не должны обрываться на границе
     // выноса, иначе лента выглядит так, будто история началась в день усечения.
     let source = crate::archive::log_source(conn);
+    // Фильтры подставляются как `?3`/`?4` с NULL: один подготовленный запрос вместо склейки
+    // строки из пользовательского ввода.
     let mut stmt = conn.prepare(&format!(
-        "SELECT a.id, a.node_id, n.path, a.action, a.field_name, a.old_value, a.new_value,
-                a.summary, a.actor, a.created_at
+        "SELECT a.id, a.node_id, n.path, a.entity_type, a.action, a.field_name, a.old_value,
+                a.new_value, a.summary, a.actor, a.created_at
          FROM ({source}) a
          LEFT JOIN nodes n ON n.id = a.node_id
          WHERE a.project_id = ?1
+           AND (?3 IS NULL OR a.entity_type = ?3)
+           AND (?4 IS NULL OR a.action = ?4)
          ORDER BY a.id DESC
          LIMIT ?2"
     ))?;
-    let rows = stmt.query_map(params![project_id, limit], |row| {
-        Ok(Record {
-            id: row.get(0)?,
-            node_id: row.get(1)?,
-            dot_id: row.get::<_, Option<String>>(2)?,
-            action: row.get(3)?,
-            field_name: row.get(4)?,
-            old_value: row.get(5)?,
-            new_value: row.get(6)?,
-            summary: row.get(7)?,
-            actor: row.get(8)?,
-            created_at: row.get(9)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        params![project_id, limit, filter.entity, filter.action],
+        |row| {
+            Ok(Record {
+                id: row.get(0)?,
+                node_id: row.get(1)?,
+                dot_id: row.get::<_, Option<String>>(2)?,
+                entity_type: row.get(3)?,
+                action: row.get(4)?,
+                field_name: row.get(5)?,
+                old_value: row.get(6)?,
+                new_value: row.get(7)?,
+                summary: row.get(8)?,
+                actor: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        },
+    )?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

@@ -1022,7 +1022,15 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
         "activity_log" => {
             let project = ctx.project(args)?;
             let limit = arg_i64(args, "limit").unwrap_or(20).clamp(1, 200);
-            let records = crate::activity::recent(&ctx.conn, project.id, limit)?;
+            let records = crate::activity::recent_filtered(
+                &ctx.conn,
+                project.id,
+                limit,
+                crate::activity::Filter {
+                    entity: arg_str(args, "entity"),
+                    action: arg_str(args, "action"),
+                },
+            )?;
             Ok(text(&records))
         }
         "session_diff" => {

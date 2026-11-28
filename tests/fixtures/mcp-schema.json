@@ -10,12 +10,20 @@
     "description": "Recent changes: what happened and when",
     "inputSchema": {
       "properties": {
+        "action": {
+          "description": "Only this action",
+          "type": "string"
+        },
+        "entity": {
+          "description": "Only this entity, e.g. node or comment",
+          "type": "string"
+        },
         "limit": {
           "description": "How many records",
           "type": "integer"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -43,7 +51,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -75,7 +83,7 @@
           "type": "integer"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "reason": {
@@ -110,7 +118,7 @@
           "type": "boolean"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -149,7 +157,7 @@
           "type": "integer"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -173,7 +181,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -208,7 +216,7 @@
           "type": "boolean"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "refs": {
@@ -277,7 +285,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "tags": {
@@ -315,7 +323,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -342,7 +350,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -415,7 +423,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "status": {
@@ -447,7 +455,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -482,7 +490,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "refs": {
@@ -512,7 +520,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -568,7 +576,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -626,7 +634,7 @@
           "type": "integer"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -657,7 +665,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -702,7 +710,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -730,7 +738,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "query": {
@@ -892,7 +900,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "since": {
@@ -931,7 +939,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "since": {
@@ -971,7 +979,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -1013,7 +1021,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -1044,7 +1052,7 @@
           "type": "boolean"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1068,7 +1076,7 @@
           "type": "boolean"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1096,7 +1104,7 @@
           "type": "boolean"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -1123,7 +1131,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "ref": {
@@ -1150,7 +1158,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1185,7 +1193,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1246,7 +1254,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "to": {
@@ -1282,7 +1290,7 @@
           "type": "integer"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1318,7 +1326,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "token": {
@@ -1345,7 +1353,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "token": {
@@ -1376,7 +1384,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "remove": {
@@ -1417,7 +1425,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "threshold": {
@@ -1441,7 +1449,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "query": {
@@ -1491,7 +1499,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "to": {
@@ -1527,7 +1535,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "values": {
@@ -1558,7 +1566,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1581,7 +1589,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         }
       },
@@ -1609,7 +1617,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: the session project",
+          "description": "Project key; default: session",
           "type": "string"
         },
         "tree": {
