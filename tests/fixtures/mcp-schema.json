@@ -1017,7 +1017,7 @@
       "readOnlyHint": true,
       "title": "tasq_context"
     },
-    "description": "Context chain from the root epic down to the node: the why and the what",
+    "description": "Context chain to the node; procedure in tasq://skill/workflow",
     "inputSchema": {
       "properties": {
         "project": {

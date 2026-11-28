@@ -8,9 +8,9 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5870 |
-| `agent` | 29 | 4000 | 3681 |
-| `read-only` | 18 | 2000 | 1994 |
+| `full` | 48 | 6000 | 5868 |
+| `agent` | 29 | 4000 | 3679 |
+| `read-only` | 18 | 2000 | 1992 |
 | `migration` | 6 | 800 | 597 |
 
 ## Каталог
@@ -32,7 +32,7 @@
 | `node_archive` | full, agent | 109 | `ref` | Archive or unarchive a subtree; nothing is deleted |
 | `node_delete` | full | 97 | `ref` | Soft-delete a todo node; history stays in the database |
 | `node_restore` | full | 92 | `ref` | Bring back a soft-deleted node |
-| `tasq_context` | full, agent, read-only | 103 | `ref` | Context chain from the root epic down to the node: the why and the what |
+| `tasq_context` | full, agent, read-only | 101 | `ref` | Context chain to the node; procedure in tasq://skill/workflow |
 | `tasq_next` | full, agent, read-only | 111 | — | What to work on next, with the reason for the choice |
 | `tasq_claim` | full, agent | 205 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
 | `tasq_renew` | full, agent | 109 | `token` | Extend a lease before it expires |

@@ -57,6 +57,22 @@ pub trait Handler {
     fn list_tools(&mut self) -> Value;
     /// `tools/call`
     fn call_tool(&mut self, name: &str, arguments: &Value) -> Value;
+    /// `resources/list`: что сервер может отдать как документ.
+    ///
+    /// Ресурс, а не prompt и не tool: инструкцию модель читает по требованию, а не получает в
+    /// контекст на каждом выборе (prompt) и не должна угадывать имя вызова (tool).
+    fn list_resources(&mut self) -> Value {
+        json!({"resources": []})
+    }
+
+    /// `resources/read`: содержимое по URI.
+    ///
+    /// Неизвестный URI — ошибка протокола `INVALID_PARAMS`, а не пустая строка: клиент, запросивший
+    /// ресурс по устаревшему адресу, должен увидеть отказ, а не решить, что документ пуст.
+    fn read_resource(&mut self, uri: &str) -> Response {
+        Response::Err(INVALID_PARAMS, format!("unknown resource {uri}"))
+    }
+
     /// Всё остальное, что сервер умеет помимо протокола (`prompts/list` и т.п. — заглушки).
     fn ping(&mut self) -> Value {
         json!({})
@@ -94,6 +110,17 @@ pub fn dispatch<H: Handler>(handler: &mut H, line: &str) -> Option<Value> {
         "initialize" => Response::Ok(handler.initialize()),
         "ping" => Response::Ok(handler.ping()),
         "tools/list" => Response::Ok(handler.list_tools()),
+        "resources/list" => Response::Ok(handler.list_resources()),
+        "resources/read" => {
+            let uri = match params.get("uri").and_then(Value::as_str) {
+                Some(uri) => uri.to_string(),
+                None => {
+                    return Response::Err(INVALID_PARAMS, "params.uri is missing".to_string())
+                        .into_json(id);
+                }
+            };
+            handler.read_resource(&uri)
+        }
         "notifications/initialized" | "notifications/cancelled" | "initialized" => Response::None,
         "tools/call" => {
             let name = match params.get("name").and_then(Value::as_str) {

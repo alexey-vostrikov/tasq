@@ -1237,7 +1237,10 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         tool: "tasq_context",
-        summary: "Context chain from the root epic down to the node: the why and the what",
+        // Ссылка на ресурс в описании инструмента: модель узнаёт о процедуре из того же
+        // `tools/list`, который и так читает. Без неё ресурс существует, но о нём никто
+        // не узнает — ровно тот же класс, что необъявленный аргумент.
+        summary: "Context chain to the node; procedure in tasq://skill/workflow",
         args: &[
             Arg {
                 name: "project",

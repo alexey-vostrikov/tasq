@@ -5,6 +5,7 @@
 
 pub mod http;
 pub mod profile;
+pub mod resources;
 pub mod rpc;
 pub mod tools;
 
@@ -337,7 +338,12 @@ impl rpc::Handler for Server {
     fn initialize(&mut self) -> Value {
         json!({
             "protocolVersion": rpc::PROTOCOL_VERSION,
-            "capabilities": {"tools": {"listChanged": false}},
+            // `resources` объявлены наравне с `tools`: клиент, не умеющий их, просто не спросит,
+            // а умеющий узнает о процедуре из `resources/list` — без правки промпта сессии.
+            "capabilities": {
+                "tools": {"listChanged": false},
+                "resources": {"subscribe": false, "listChanged": false},
+            },
             "serverInfo": {
                 "name": "tasq",
                 "version": crate::VERSION,
@@ -352,6 +358,17 @@ impl rpc::Handler for Server {
 
     fn call_tool(&mut self, name: &str, arguments: &Value) -> Value {
         self.call(name, arguments)
+    }
+
+    fn list_resources(&mut self) -> Value {
+        resources::list()
+    }
+
+    fn read_resource(&mut self, uri: &str) -> rpc::Response {
+        match resources::by_uri(uri) {
+            Some(resource) => rpc::Response::Ok(resources::read(resource)),
+            None => rpc::Response::Err(rpc::INVALID_PARAMS, format!("unknown resource {uri}")),
+        }
     }
 }
 

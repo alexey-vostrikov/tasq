@@ -277,3 +277,41 @@ fn every_argument_the_handler_reads_is_declared() {
     problems.dedup();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// Ссылка на ресурс в описании инструмента обязана вести к существующему ресурсу.
+///
+/// Зачем. Инструкция для агента живёт ресурсом (`tasq://skill/workflow`), а узнаёт он о ней из
+/// описания инструмента — из того же `tools/list`, который и так читает. Опечатка в адресе даёт
+/// ровно тот же исход, что и отсутствующий ресурс: модель видит ссылку, зовёт её и получает отказ.
+/// Проверка текстовая и намеренно грубая: она ловит расхождение адресов, а не формат ответа.
+#[test]
+fn every_resource_link_points_at_a_declared_resource() {
+    let uris: BTreeSet<&str> = tasq::mcp::resources::RESOURCES
+        .iter()
+        .map(|resource| resource.uri)
+        .collect();
+    let mut problems = Vec::new();
+    for op in OPERATIONS {
+        // Адрес ищется в описании инструмента и в аргументах: `tasq://` — редкая строка, и если
+        // она встретилась, то это ссылка, а не пример значения.
+        let haystack = std::iter::once(op.summary).chain(op.args.iter().map(|arg| arg.description));
+        for text in haystack {
+            let mut rest = text;
+            while let Some(position) = rest.find("tasq://") {
+                rest = &rest[position..];
+                let end = rest
+                    .find(|c: char| c.is_whitespace() || c == ',' || c == ')' || c == '`')
+                    .unwrap_or(rest.len());
+                let link = &rest[..end];
+                if !uris.contains(link) {
+                    problems.push(format!(
+                        "{}: ссылка {link} не ведёт ни к одному объявленному ресурсу",
+                        op.tool
+                    ));
+                }
+                rest = &rest[end..];
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
