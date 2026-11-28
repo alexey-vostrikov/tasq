@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, Result};
 
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 12;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 13;
 pub const DB_DIR: &str = ".tasq";
 pub const DB_FILE: &str = "tasq.db";
 
@@ -51,6 +51,10 @@ fn migrations() -> Vec<(i64, String)> {
     all.push((
         12,
         include_str!("../migrations/0012_tags_into_metadata.sql").to_string(),
+    ));
+    all.push((
+        13,
+        include_str!("../migrations/0013_global_template_unique.sql").to_string(),
     ));
     all
 }

@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use rusqlite::Connection;
 
 use clap::CommandFactory;
+use tasq::audit;
 use tasq::connect;
 use tasq::docs;
 use tasq::edge;
@@ -85,6 +86,9 @@ enum Command {
         /// Also drop entries older than the retention horizon (30 days)
         #[arg(long)]
         prune: bool,
+        /// Show declared tools and fields that were never used in the window
+        #[arg(long)]
+        unused: bool,
     },
 
     /// Move journal and status history older than a horizon into a sibling archive file
@@ -1428,6 +1432,58 @@ fn print_board(board: &overview::Board) {
     }
 }
 
+/// Отчёт «поверхность без потребителя» человеку.
+///
+/// Сначала вопрос, потом цифры: список инструментов и полей — это приглашение решить, а не
+/// приговор. Поэтому в шапке стоит окно и оговорка про семейства, иначе «23 инструмента не
+/// звались» читается как «23 лишних».
+fn print_audit(audit: &audit::Audit) {
+    println!(
+        "window {}: {} of {} tokens never used ({:.0}%)",
+        audit.since,
+        audit.unused_tokens,
+        audit.total_tokens,
+        if audit.total_tokens == 0 {
+            0.0
+        } else {
+            100.0 * audit.unused_tokens as f64 / audit.total_tokens as f64
+        }
+    );
+    if !audit.metrics_present {
+        // Без счётчика «не вызывалось» означало бы «не вызывало на этой машине ни разу за всё
+        // время» — это другой вопрос, и путать его с окном нельзя.
+        println!("no call counter yet: every tool looks unused");
+    }
+    if !audit.unused_tools.is_empty() {
+        println!("\ntools without calls:");
+        println!("  {:>6}  {:<24} cli", "tokens", "tool");
+        for tool in &audit.unused_tools {
+            println!(
+                "  {:>6}  {:<24} {}",
+                tool.tokens,
+                tool.tool,
+                tool.cli.as_deref().unwrap_or("-")
+            );
+        }
+    }
+    if !audit.empty_fields.is_empty() {
+        println!("\nfields empty in every project:");
+        for field in &audit.empty_fields {
+            println!("  {:<18} 0 of {}", field.field, field.total);
+        }
+    }
+    if !audit.used_fields.is_empty() {
+        println!("\nfields in use:");
+        for field in &audit.used_fields {
+            println!("  {:<18} {} of {}", field.field, field.filled, field.total);
+        }
+    }
+    println!("\nnotes: {}", audit.notes);
+    println!(
+        "\n«never used» is a question, not a verdict: a family may simply have no occasion yet."
+    );
+}
+
 fn print_json<T: serde::Serialize>(value: &T) {
     println!(
         "{}",
@@ -1729,10 +1785,23 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             }
         },
 
-        Command::Stat { since, prune } => {
+        Command::Stat {
+            since,
+            prune,
+            unused,
+        } => {
             let cwd = std::env::current_dir()?;
             let path = db::discover(&cwd, cli.db.as_deref())?;
             let since = metrics::parse_window(since.as_deref())?;
+            if *unused {
+                let audit = audit::report(&path, &since)?;
+                if cli.json {
+                    print_json(&audit);
+                } else {
+                    print_audit(&audit);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let report = metrics::report(&path, &since, *prune)?;
             if cli.json {
                 print_json(&report);

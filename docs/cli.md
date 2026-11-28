@@ -48,6 +48,7 @@ tasq stat [ОПЦИИ]
 | --- | --- | --- | --- |
 | `--since` | `WINDOW` | — | Window to report on: `24h`, `7d`, `30d`, or an RFC 3339 timestamp; default is 24h |
 | `--prune` | — | — | Also drop entries older than the retention horizon (30 days) |
+| `--unused` | — | — | Show declared tools and fields that were never used in the window |
 
 ## `compact`
 

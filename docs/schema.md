@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v12**.
+Версия схемы: **v13**.
 
 ## Таблицы
 
@@ -495,6 +495,13 @@ CREATE INDEX idx_status_history_node ON node_status_history(node_id, at)
 
 ```sql
 CREATE INDEX idx_status_history_to ON node_status_history(to_status, at)
+```
+
+### `idx_templates_global_name`
+
+```sql
+CREATE UNIQUE INDEX idx_templates_global_name
+  ON templates(name) WHERE project_id IS NULL
 ```
 
 ### `uq_attempts_live`

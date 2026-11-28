@@ -7,6 +7,7 @@
 
 pub mod activity;
 pub mod archive;
+pub mod audit;
 pub mod bench;
 pub mod budget;
 pub mod burnup;

@@ -229,15 +229,43 @@ pub fn save(
     let stored = serde_json::to_string(&tree).expect("serialisable");
 
     let tx = crate::db::write_tx(conn)?;
-    tx.execute(
-        "INSERT INTO templates (project_id, name, description, tree, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-         ON CONFLICT(project_id, name) DO UPDATE SET
-           description = excluded.description,
-           tree = excluded.tree,
-           updated_at = excluded.updated_at",
-        params![project_id, name.trim(), description, stored, now],
-    )?;
+    // Общий шаблон обновляется отдельной веткой, а не `ON CONFLICT`.
+    //
+    // В SQLite `NULL` не равен `NULL`, поэтому ограничение `UNIQUE(project_id, name)` для общего
+    // шаблона не срабатывало: каждое сохранение без проекта добавляло запись, а чтение брало
+    // первую — правка выглядела успешной и не меняла ничего. Частичный индекс
+    // (`idx_templates_global_name`, миграция 0013) закрывает это на уровне схемы, но конфликт
+    // всё равно не срабатывает: `ON CONFLICT` с NULL в ключе не совпадает ни с одной строкой.
+    // Поэтому наличие проверяется запросом.
+    let global_id: Option<i64> = if project_id.is_none() {
+        tx.query_row(
+            "SELECT id FROM templates WHERE project_id IS NULL AND name = ?1",
+            params![name.trim()],
+            |row| row.get(0),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    match global_id {
+        Some(id) => {
+            tx.execute(
+                "UPDATE templates SET description = ?2, tree = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, description, stored, now],
+            )?;
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO templates (project_id, name, description, tree, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                 ON CONFLICT(project_id, name) DO UPDATE SET
+                   description = excluded.description,
+                   tree = excluded.tree,
+                   updated_at = excluded.updated_at",
+                params![project_id, name.trim(), description, stored, now],
+            )?;
+        }
+    }
     // Поиск идёт по `IS`, а не `=`: у общего шаблона `project_id IS NULL`, и `= NULL` не совпал
     // бы ни с одной строкой — сохранение отвечало бы «шаблона нет» сразу после успешной записи.
     let id: i64 = tx.query_row(
