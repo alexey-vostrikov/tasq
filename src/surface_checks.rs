@@ -194,3 +194,86 @@ fn the_table_is_well_formed() {
         assert!(!why.is_empty(), "{path}: причина не названа");
     }
 }
+
+/// Аргумент, который обработчик читает, обязан быть объявлен в схеме инструмента.
+///
+/// Зачем отдельная проверка. Три предыдущие сверяют таблицу с деревом CLI, то есть человека с
+/// документацией, — а обработчик MCP оставался непроверенным. На живом вызове это и вылезло:
+/// `node_update` читал `token` и `weight`, которых в схеме не было, поэтому агент по
+/// опубликованному `tools/list` не знал, что для перевода в `in_progress` нужно передать токен
+/// аренды. Отказ приходил уже после `tasq_claim`, то есть путь выглядел сломанным.
+///
+/// Проверка текстовая и намеренно грубая: берётся исходник `mcp/tools.rs`, блок каждого
+/// инструмента от `"имя" => {` до следующего такого же, и из него вынимаются все чтения
+/// `arg_*(args, "x")` и `req_str(args, "x")`. Грубая — потому что она должна ловить именно
+/// расхождение объявления и кода, а не заменять собой типы: типы проверяются в `check_arguments`
+/// на каждом вызове.
+#[test]
+fn every_argument_the_handler_reads_is_declared() {
+    const SOURCE: &str = include_str!("mcp/tools.rs");
+
+    // Границы обработчиков: строка отступа в 8 пробелов вида `        "name" => {`.
+    let mut blocks: Vec<(String, usize, usize)> = Vec::new();
+    let mut offset = 0usize;
+    for line in SOURCE.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if line.starts_with("        \"")
+            && trimmed.contains("\" => {")
+            && let Some(name) = trimmed.split('"').nth(1)
+        {
+            blocks.push((name.to_string(), offset, offset + line.len()));
+        }
+        offset += line.len();
+    }
+    assert!(
+        blocks.len() > 40,
+        "обработчики не распознаны: найдено {}",
+        blocks.len()
+    );
+
+    let mut problems: Vec<String> = Vec::new();
+    for (index, (name, start, body_start)) in blocks.iter().enumerate() {
+        let Some(op) = OPERATIONS.iter().find(|op| op.tool == name) else {
+            // У обработчика может не быть операции — это ловит кросс-проверка каталога.
+            continue;
+        };
+        let end = blocks
+            .get(index + 1)
+            .map(|next| next.1)
+            .unwrap_or(SOURCE.len());
+        let body = &SOURCE[*body_start..end];
+        debug_assert!(*start < end);
+
+        let mut declared: BTreeSet<&str> = op.args.iter().map(|arg| arg.name).collect();
+        // `project` присутствует у всех, кроме объявленных без него: его добавляет контекст.
+        declared.insert("project");
+
+        for reading in [
+            "arg_str(args, \"",
+            "arg_f64(args, \"",
+            "arg_bool(args, \"",
+            "arg_i64(args, \"",
+            "arg_strings(args, \"",
+            "req_str(args, \"",
+        ] {
+            let mut rest = body;
+            while let Some(position) = rest.find(reading) {
+                rest = &rest[position + reading.len()..];
+                let Some(end_of_name) = rest.find('"') else {
+                    break;
+                };
+                let arg = &rest[..end_of_name];
+                if !declared.contains(arg) {
+                    problems.push(format!(
+                        "{name}: обработчик читает `{arg}`, но в схеме его нет — агент не узнает, что передать"
+                    ));
+                }
+                rest = &rest[end_of_name..];
+            }
+        }
+    }
+
+    problems.sort();
+    problems.dedup();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

@@ -63,6 +63,9 @@ impl Profile {
     pub fn tools(self) -> &'static [&'static str] {
         match self {
             Profile::Full => ALL_TOOLS,
+            // Заметки и резервации не входят: за всё время работы в базе ноль заметок и
+            // ни одной резервации вне TASQDEV, а вместе они стоят 324 токена из 4000. Оба
+            // инструмента остаются в `full` и включаются там, где они нужны.
             Profile::Agent => &[
                 "tasq_init",
                 "project_list",
@@ -78,14 +81,12 @@ impl Profile {
                 "tasq_claim",
                 "tasq_renew",
                 "tasq_release",
-                "tasq_reserve",
                 "tasq_holdings",
                 "tasq_link",
                 "tasq_unlink",
                 "tasq_graph",
                 "comment_add",
                 "comment_list",
-                "note_save",
                 "note_list",
                 "note_search",
                 "activity_log",

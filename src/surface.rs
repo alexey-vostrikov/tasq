@@ -661,18 +661,18 @@ pub const OPERATIONS: &[Operation] = &[
                 cli: CliName::Renamed("desc"),
             },
             Arg {
+                name: "description_locked",
+                kind: Kind::Bool,
+                required: false,
+                description: "Freeze the description",
+                cli: CliName::None,
+            },
+            Arg {
                 name: "due_date",
                 kind: Kind::Str,
                 required: false,
                 description: "YYYY-MM-DD",
                 cli: CliName::Renamed("due"),
-            },
-            Arg {
-                name: "force",
-                kind: Kind::Bool,
-                required: false,
-                description: "Allow guarded transitions",
-                cli: CliName::Same,
             },
             Arg {
                 name: "priority",
@@ -703,10 +703,41 @@ pub const OPERATIONS: &[Operation] = &[
                 cli: CliName::Same,
             },
             Arg {
+                name: "source_ref",
+                kind: Kind::Str,
+                required: false,
+                description: "Identifier in an outside tracker",
+                cli: CliName::Same,
+            },
+            Arg {
+                name: "estimated_hours",
+                kind: Kind::Number,
+                required: false,
+                description: "Estimate in hours",
+                cli: CliName::Renamed("hours"),
+            },
+            Arg {
                 name: "tags",
                 kind: Kind::StrList,
                 required: false,
                 description: "Replace the tag set",
+                cli: CliName::Same,
+            },
+            Arg {
+                name: "token",
+                kind: Kind::Str,
+                required: false,
+                // Без этого аргумента путь claim → in_progress не собирается: библиотека требует
+                // живую аренду именно этого узла, а агент по опубликованной схеме не знал, что её
+                // надо передать. Отказ LEASE_REQUIRED приходил уже после вызова claim.
+                description: "Lease token; required for in_progress",
+                cli: CliName::Same,
+            },
+            Arg {
+                name: "weight",
+                kind: Kind::Number,
+                required: false,
+                description: "Points for burn-up",
                 cli: CliName::Same,
             },
             Arg {
@@ -718,16 +749,20 @@ pub const OPERATIONS: &[Operation] = &[
             },
         ],
         cli_only: &[
-            (
-                "branch",
-                "ветка и её снятие — привязка к рабочей копии, у агента её нет",
-            ),
             ("no_branch", "снятие ветки: см. branch"),
             (
+                "branch",
+                "ветку ставит git при заведении (CLI видит рабочий каталог); агенту менять её нечем",
+            ),
+            (
                 "lock_desc",
-                "замок описания ставит агент через node_update; в CLI это два флага",
+                "замок описания — настройка человека: в CLI это два флага, агенту он не нужен",
             ),
             ("unlock_desc", "снятие замка: см. lock_desc"),
+            (
+                "force",
+                "обход защиты описания — действие человека: агент получает отказ и просит снять замок",
+            ),
             (
                 "meta",
                 "свободные поля из CLI задаются парами key=value; в MCP их нет намеренно",
@@ -738,10 +773,6 @@ pub const OPERATIONS: &[Operation] = &[
                 "добавление одной метки: MCP заменяет набор целиком (`tags`)",
             ),
             ("untag", "снятие одной метки: см. tag"),
-            (
-                "weight",
-                "вес в MCP задаётся при создании; менять его агенту нечем",
-            ),
         ],
         read_only: false,
         destructive: false,

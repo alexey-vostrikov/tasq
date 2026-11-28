@@ -313,7 +313,11 @@ fn remove_must_be_an_array() {
     assert_eq!(body(&responses[2])["code"], Value::from("INVALID_VALUE"));
 }
 
-/// Состояние описания принимает только `true` и `false` — строка «может быть» отбивается.
+/// Состояние описания — boolean. Строка `"true"` больше не принимается: тип объявлен в схеме,
+/// и валидатор отказывает до обработчика, называя ожидаемый тип.
+///
+/// Раньше поле ходило строкой, поэтому переход ломающий — но названный: отказ несёт `expected
+/// boolean`, а не тихое «ничего не изменилось».
 #[test]
 fn description_lock_takes_only_booleans() {
     let dir = temp_dir("locked");
@@ -327,35 +331,49 @@ fn description_lock_takes_only_booleans() {
             call(
                 11,
                 "node_update",
-                json!({ "ref": "TASQ-1", "description_locked": "true" }),
+                json!({ "ref": "TASQ-1", "description_locked": true }),
             ),
             call(
                 12,
                 "node_update",
-                json!({ "ref": "TASQ-1", "description_locked": "false" }),
+                json!({ "ref": "TASQ-1", "description_locked": false }),
             ),
             call(
                 13,
+                "node_update",
+                json!({ "ref": "TASQ-1", "description_locked": "true" }),
+            ),
+            call(
+                14,
                 "node_update",
                 json!({ "ref": "TASQ-1", "description_locked": "может быть" }),
             ),
         ],
     );
-    assert_eq!(responses.len(), 5, "{responses:?}");
+    assert_eq!(responses.len(), 6, "{responses:?}");
     assert!(
         !is_error(&responses[2]),
-        "строка true допустима: {:?}",
+        "boolean true проходит: {:?}",
         responses[2]
     );
+    assert_eq!(body(&responses[2])["description_locked"], json!(true));
     assert!(
         !is_error(&responses[3]),
-        "строка false допустима: {:?}",
+        "boolean false проходит: {:?}",
         responses[3]
     );
-    assert!(
-        is_error(&responses[4]),
-        "третье значение — отказ: {:?}",
-        responses[4]
-    );
-    assert_eq!(body(&responses[4])["code"], Value::from("INVALID_VALUE"));
+    assert_eq!(body(&responses[3])["description_locked"], json!(false));
+    for index in [4, 5] {
+        assert!(
+            is_error(&responses[index]),
+            "строка отвергается, {}: {:?}",
+            index,
+            responses[index]
+        );
+        let text = format!("{:?}", responses[index]);
+        assert!(
+            text.contains("expected boolean"),
+            "отказ обязан назвать ожидаемый тип: {text}"
+        );
+    }
 }

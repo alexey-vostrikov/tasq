@@ -232,6 +232,15 @@ enum Command {
         assignee: Option<String>,
         #[arg(long)]
         weight: Option<f64>,
+        /// Estimate in hours
+        #[arg(long)]
+        hours: Option<f64>,
+        /// Identifier in an outside tracker; empty string clears it
+        #[arg(long = "source-ref")]
+        source_ref: Option<String>,
+        /// Lease token: required to move the node into in_progress
+        #[arg(long, env = "TASQ_TOKEN")]
+        token: Option<String>,
         /// Git branch this node belongs to; without a value — the current branch
         #[arg(long, value_name = "NAME", num_args = 0..=1)]
         branch: Option<Option<String>>,
@@ -2052,6 +2061,19 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             if node.description_locked {
                 println!("desc      (locked)");
             }
+            // Почему узел заблокирован. Раньше это знание жило только в `dep graph`: карточка
+            // говорила «blocked» и молчала о виновнике, поэтому причину приходилось искать
+            // отдельной командой — или не искать вовсе.
+            let blocked_by = edge::graph(&conn, &project, &node.dot_id, 1)?.blocked_by;
+            if !blocked_by.is_empty() {
+                println!("blocked by");
+                for blocker in blocked_by {
+                    println!(
+                        "          {} {} ({})",
+                        blocker.dot_id, blocker.title, blocker.status
+                    );
+                }
+            }
             if let Some(description) = &node.description {
                 println!("--- description ---");
                 println!("{description}");
@@ -2183,6 +2205,9 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             due,
             assignee,
             weight,
+            hours,
+            source_ref,
+            token,
             branch,
             no_branch,
             force,
@@ -2232,6 +2257,12 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     .filter(|tag| !tag.is_empty())
                     .collect()
             });
+            // Право аренды проверяется до записи: токен обязан быть живым и указывать на этот же
+            // узел, иначе любой `--token` разрешал бы ставить в работу чужую задачу.
+            let lease_node = match token.as_deref() {
+                Some(value) => crate::lease::live_node(&conn, &project, value)?,
+                None => None,
+            };
             let updated = node::update(
                 &mut conn,
                 &project,
@@ -2244,8 +2275,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     assigned_to: assignee.as_deref(),
                     due_date: due.as_deref(),
                     weight: *weight,
-                    estimated_hours: None,
-                    source_ref: None,
+                    estimated_hours: *hours,
+                    source_ref: source_ref.as_deref(),
                     branch: branch_value.as_deref(),
                     tag_add: tag,
                     tag_remove: untag,
@@ -2254,7 +2285,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     meta_remove,
                     force: *force,
                     description_locked,
-                    lease: None,
+                    lease: lease_node,
                     actor: None,
                 },
             )?;

@@ -181,6 +181,9 @@ tasq set [ОПЦИИ]
 | `--due` | `DUE` | — |  |
 | `--assignee` | `ASSIGNEE` | — |  |
 | `--weight` | `WEIGHT` | — |  |
+| `--hours` | `HOURS` | — | Estimate in hours |
+| `--source-ref` | `SOURCE_REF` | — | Identifier in an outside tracker; empty string clears it |
+| `--token` | `TOKEN` | — | Lease token: required to move the node into in_progress |
 | `--branch` | `NAME` | — | Git branch this node belongs to; without a value — the current branch |
 | `--no-branch` | — | — | Clear the branch |
 | `--force` | — | — | Allow guarded transitions (reopen a closed node, finish with open children) |

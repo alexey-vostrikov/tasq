@@ -8,8 +8,8 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5852 |
-| `agent` | 31 | 4000 | 3951 |
+| `full` | 48 | 6000 | 5914 |
+| `agent` | 29 | 4000 | 3691 |
 | `read-only` | 18 | 2000 | 1993 |
 | `migration` | 6 | 800 | 603 |
 
@@ -25,7 +25,7 @@
 | `project_select` | full, agent | 84 | `key` | Switch this session to another project; every later call uses it |
 | `node_create` | full, agent | 235 | `title` | Create a node; without parent it becomes a root epic |
 | `node_get` | full, agent, read-only, migration | 102 | `ref` | One node with children, comments and the parent chain |
-| `node_update` | full, agent | 219 | `ref` | Change node fields; only the given fields are touched |
+| `node_update` | full, agent | 281 | `ref` | Change node fields; only the given fields are touched |
 | `node_list` | full, agent, read-only | 275 | — | List nodes in tree order with light fields |
 | `node_move` | full | 153 | `ref` | Move a node under another parent; descendant dot-IDs change |
 | `node_reorder` | full | 105 | `refs` | Set the order of siblings |
@@ -37,7 +37,7 @@
 | `tasq_claim` | full, agent | 202 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
 | `tasq_renew` | full, agent | 111 | `token` | Extend a lease before it expires |
 | `tasq_release` | full, agent | 144 | `token` | Close a lease: released, failed or completed |
-| `tasq_reserve` | full, agent | 160 | `token` | Add or drop resources on a live lease: paths, globs and logical keys |
+| `tasq_reserve` | full | 160 | `token` | Add or drop resources on a live lease: paths, globs and logical keys |
 | `tasq_holdings` | full, agent, read-only | 81 | — | Live leases and the resources they hold |
 | `tasq_link` | full, agent | 141 | `from`, `to` | Link two nodes; blocks means from waits for to |
 | `tasq_unlink` | full, agent | 126 | `from`, `to` | Remove a link between two nodes |
@@ -46,7 +46,7 @@
 | `comment_list` | full, agent, read-only | 108 | `ref` | Comments of a node in chronological order |
 | `comment_delete` | full | 126 | `id` | Soft-delete a comment, or restore it with restore=true |
 | `comment_update` | full | 122 | `content`, `id` | Edit a comment's text; the date stays |
-| `note_save` | full, agent | 164 | — | Create or update a note: decision, context, meeting, blocker, release |
+| `note_save` | full | 164 | — | Create or update a note: decision, context, meeting, blocker, release |
 | `note_list` | full, agent, read-only | 116 | — | Notes of the project, newest first |
 | `note_search` | full, agent, read-only | 90 | `query` | Search notes by keyword |
 | `note_delete` | full | 90 | `id` | Delete a note |

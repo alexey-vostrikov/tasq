@@ -447,8 +447,8 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     due_date: arg_str(args, "due_date"),
                     estimated_hours: arg_f64(args, "estimated_hours"),
                     weight: arg_f64(args, "weight"),
-                    source_ref: arg_str(args, "source_ref"),
-                    branch: arg_str(args, "branch"),
+                    source_ref: None,
+                    branch: None,
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;
@@ -480,27 +480,34 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             })
             .collect::<Vec<_>>();
             let comments = comment::list(&ctx.conn, &project, &node.dot_id, false)?;
+            // Чем именно узел заблокирован. `effective_status` умеет сказать `blocked`, но раньше
+            // не называл виновника: задача числилась заблокированной, а причина жила только в
+            // `tasq_graph`, куда за ней никто не ходил.
+            let blocked_by = edge::graph(&ctx.conn, &project, &node.dot_id, 1)?
+                .blocked_by
+                .into_iter()
+                .map(|neighbour| {
+                    json!({
+                        "dot_id": neighbour.dot_id,
+                        "title": neighbour.title,
+                        "status": neighbour.status,
+                    })
+                })
+                .collect::<Vec<_>>();
             Ok(text(&json!({
                 "node": node,
                 "parent": parent,
                 "children": children,
+                "blocked_by": blocked_by,
                 "comments": comments,
             })))
         }
         "node_update" => {
             let project = ctx.project(args)?;
             let status = arg_status(args, "status")?;
-            let description_locked = match arg_str(args, "description_locked") {
-                Some("true") => Some(true),
-                Some("false") => Some(false),
-                Some(other) => {
-                    return Err(Error::InvalidValue {
-                        field: "description_locked".to_string(),
-                        value: other.to_string(),
-                    });
-                }
-                None => None,
-            };
+            // Только boolean: строка отвергается валидатором схемы ещё до обработчика, поэтому
+            // второй путь приёма был бы мёртвым кодом — а мёртвый путь хуже отсутствующего.
+            let description_locked = args.get("description_locked").and_then(Value::as_bool);
             // Право аренды считается ДО захвата соединения: иначе заимствование
             // пересекается с `&mut ctx.conn`.
             let lease_node = match arg_str(args, "token") {
@@ -527,13 +534,13 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     weight: arg_f64(args, "weight"),
                     estimated_hours: arg_f64(args, "estimated_hours"),
                     source_ref: arg_str(args, "source_ref"),
-                    branch: arg_str(args, "branch"),
+                    branch: None,
                     tag_add: &[],
                     tag_remove: &[],
                     tags: (!set_tags.is_empty()).then_some(set_tags.as_slice()),
                     meta_set: &[],
                     meta_remove: &[],
-                    force: arg_bool(args, "force"),
+                    force: false,
                     description_locked,
                     // Токен должен быть живым и указывать на этот же узел: иначе
                     // любой запрос с полем `token` ставил бы в работу чужую задачу.
@@ -1296,8 +1303,16 @@ const PROJECT_FREE: &[&str] = &[
 /// было». Альтернатива (создать и потом `node_update`) стоила бы двух вызовов и двух записей
 /// вместо одной.
 #[cfg(test)]
+/// Инструменты, которым разрешено больше параметров, чем обычно, — с причиной на каждый.
+///
+/// Предел существует потому, что модель путается в длинных схемах: восемь своих параметров —
+/// это столько, сколько ещё видно целиком в описании вызова. `node_list` — фильтры, каждый из
+/// которых иначе превращался бы в отдельный вызов; `node_create` — девять полей заведения
+/// (десятое, `estimated_hours`, добавлено потому, что оценку ставят именно в момент заведения, а
+/// не после); `node_update` — одиннадцать, но это правка по частям: агент передаёт один-два, а
+/// схема должна назвать все, иначе он не узнает о возможности.
 const WIDER_THAN_USUAL: &[(&str, usize)] =
-    &[("node_list", 12), ("node_create", 9), ("node_update", 9)];
+    &[("node_list", 12), ("node_create", 10), ("node_update", 13)];
 
 #[cfg(test)]
 mod tests {

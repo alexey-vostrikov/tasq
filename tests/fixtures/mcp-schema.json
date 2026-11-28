@@ -546,13 +546,17 @@
           "description": "New specification",
           "type": "string"
         },
+        "description_locked": {
+          "description": "Freeze the description",
+          "type": "boolean"
+        },
         "due_date": {
           "description": "YYYY-MM-DD",
           "type": "string"
         },
-        "force": {
-          "description": "Allow guarded transitions",
-          "type": "boolean"
+        "estimated_hours": {
+          "description": "Estimate in hours",
+          "type": "number"
         },
         "priority": {
           "enum": [
@@ -571,6 +575,10 @@
           "description": "dot-ID, path or #id",
           "type": "string"
         },
+        "source_ref": {
+          "description": "Identifier in an outside tracker",
+          "type": "string"
+        },
         "status": {
           "description": "Target status",
           "type": "string"
@@ -585,6 +593,14 @@
         "title": {
           "description": "New title",
           "type": "string"
+        },
+        "token": {
+          "description": "Lease token; required for in_progress",
+          "type": "string"
+        },
+        "weight": {
+          "description": "Points for burn-up",
+          "type": "number"
         }
       },
       "required": [
