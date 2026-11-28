@@ -8,8 +8,8 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5914 |
-| `agent` | 29 | 4000 | 3691 |
+| `full` | 48 | 6000 | 5919 |
+| `agent` | 29 | 4000 | 3696 |
 | `read-only` | 18 | 2000 | 1993 |
 | `migration` | 6 | 800 | 603 |
 
@@ -34,7 +34,7 @@
 | `node_restore` | full | 94 | `ref` | Bring back a soft-deleted node |
 | `tasq_context` | full, agent, read-only | 105 | `ref` | Context chain from the root epic down to the node: the why and the what |
 | `tasq_next` | full, agent, read-only | 113 | — | What to work on next, with the reason for the choice |
-| `tasq_claim` | full, agent | 202 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
+| `tasq_claim` | full, agent | 207 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
 | `tasq_renew` | full, agent | 111 | `token` | Extend a lease before it expires |
 | `tasq_release` | full, agent | 144 | `token` | Close a lease: released, failed or completed |
 | `tasq_reserve` | full | 160 | `token` | Add or drop resources on a live lease: paths, globs and logical keys |

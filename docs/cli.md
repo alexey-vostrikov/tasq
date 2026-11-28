@@ -270,7 +270,7 @@ tasq claim [ОПЦИИ]
 | флаг | значение | по умолчанию | описание |
 | --- | --- | --- | --- |
 | `--holder` | `HOLDER` | — | Who takes the lease (agent name); defaults to $TASQ_HOLDER or `cli` |
-| `--ttl` | `TTL` | `900` | Lease time to live in seconds |
+| `--ttl` | `TTL` | `3600` | Lease time to live in seconds |
 | `--steal` | — | — | Take over a live lease (the previous attempt is recorded as superseded) |
 | `--force` | — | — | Claim despite unfinished blockers |
 | `--checkpoint` | `CHECKPOINT` | — | Checkpoint to store for the next holder |
@@ -318,7 +318,7 @@ tasq renew [ОПЦИИ]
 
 | флаг | значение | по умолчанию | описание |
 | --- | --- | --- | --- |
-| `--ttl` | `TTL` | `900` | New time to live in seconds |
+| `--ttl` | `TTL` | `3600` | New time to live in seconds |
 
 ## `release`
 

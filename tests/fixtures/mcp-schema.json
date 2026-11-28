@@ -990,7 +990,7 @@
           "type": "boolean"
         },
         "ttl": {
-          "description": "Seconds, 60..28800",
+          "description": "Seconds, default 3600, 60..28800",
           "type": "integer"
         }
       },

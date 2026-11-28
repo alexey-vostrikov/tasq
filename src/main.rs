@@ -1727,11 +1727,18 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 }
             }
             if let Some(leases) = &report.leases {
+                // Доля идёт рядом с абсолютным числом: «10 истекло» читается как норма при сотне
+                // закрытий и как тревога при пятнадцати, и без знаменателя эти случаи неотличимы.
+                let share = match leases.expired_share {
+                    Some(value) => format!(" ({value:.0}% of closed)"),
+                    None => String::new(),
+                };
                 println!(
-                    "leases:    {} live, {} expired open, {} expired in window, {} reservation(s); journal {} КБ",
+                    "leases:    {} live, {} expired open, {} expired in window{}, {} reservation(s); journal {} КБ",
                     leases.live,
                     leases.expired_open,
                     leases.expired_in_window,
+                    share,
                     leases.reservations,
                     leases.journal_bytes / 1024
                 );

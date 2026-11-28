@@ -156,7 +156,17 @@ pub struct Leases {
     /// Просроченные, но не закрытые: работа, брошенная без отчёта.
     pub expired_open: i64,
     /// Сколько аренд истекло без закрытия за окно отчёта.
+    ///
+    /// Считается по моменту истечения (`expires_at`), а не по началу: аренда, взятая до окна и
+    /// истёкшая внутри него, — тоже истечение этого периода, и пропускать её значит занижать
+    /// ответ ровно на длинные работы, из-за которых вопрос и задан.
     pub expired_in_window: i64,
+    /// Доля истёкших среди закрытых за окно аренд, в процентах.
+    ///
+    /// Отдельной цифрой, а не «сколько истекло»: десяток истечений при сотне закрытий — норма
+    /// длинных работ, а тот же десяток при пятнадцати закрытиях — сигнал, что TTL не подходит.
+    /// Абсолютное число этого различия не показывает. `None` — за окно ничего не закрывалось.
+    pub expired_share: Option<f64>,
     /// Открытых резерваций (обещаний, а не аренд).
     pub reservations: i64,
     /// Размер журнала (`-wal`) в байтах: сколько сейчас не перелито в основной файл.
@@ -212,11 +222,26 @@ fn lease_figures(db_path: &Path, since: &str) -> Option<Leases> {
         .unwrap_or(0);
     let expired_in_window: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM attempts WHERE end_reason = 'expired' AND started_at >= ?1",
+            "SELECT COUNT(*) FROM attempts WHERE end_reason = 'expired' AND expires_at >= ?1",
             rusqlite::params![since],
             |row| row.get(0),
         )
         .unwrap_or(0);
+    // Знаменатель — все аренды, закрытые за окно любым исходом: доля истечений имеет смысл
+    // только рядом с тем, сколько работ вообще закончилось.
+    let closed_in_window: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM attempts
+             WHERE end_reason IS NOT NULL AND ended_at >= ?1",
+            rusqlite::params![since],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let expired_share = if closed_in_window == 0 {
+        None
+    } else {
+        Some(100.0 * expired_in_window as f64 / closed_in_window as f64)
+    };
     let reservations: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM reservations WHERE released_at IS NULL AND expires_at > ?1",
@@ -231,6 +256,7 @@ fn lease_figures(db_path: &Path, since: &str) -> Option<Leases> {
         live,
         expired_open,
         expired_in_window,
+        expired_share,
         reservations,
         journal_bytes,
     })
@@ -410,5 +436,114 @@ mod tests {
         // Двадцать значений: p95 — девятнадцатое, а не двадцатое и не интерполяция.
         let twenty: Vec<i64> = (1..=20).collect();
         assert_eq!(percentile(&twenty, 95.0), 19);
+    }
+
+    /// Доля истечений считается от закрытых аренд, а не от взятых.
+    ///
+    /// Проверяется на подготовленной базе: три закрытых работы и одна истёкшая — это 25 %, и
+    /// именно это число отличает «норму длинных работ» от «TTL не подходит». Абсолютное число
+    /// истечений такого различия не даёт: десять истечений при сотне закрытий и при пятнадцати —
+    /// один и тот же счётчик и противоположные выводы.
+    #[test]
+    fn the_share_of_expired_leases_is_counted_against_closed_ones() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-metrics-share-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("tasq.db");
+        crate::db::init_at(&path, "SHR", "Доли").expect("init");
+
+        let conn = crate::db::open(&path).expect("open");
+        let project_id: i64 = conn
+            .query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))
+            .expect("project");
+        // Узел нужен только как владелец аренды: считаются строки `attempts`, не узлы.
+        conn.execute(
+            "INSERT INTO nodes (project_id, depth, seq, path, kind, title, status, priority,
+                                weight, created_at, updated_at)
+             VALUES (?1, 1, 1, '1', 'task', 'узел', 'idea', 'medium', 1.0, ?2, ?2)",
+            rusqlite::params![project_id, crate::db::now_iso()],
+        )
+        .expect("node");
+        let node_id = conn.last_insert_rowid();
+
+        let insert = |no: i64, reason: Option<&str>, started: &str, ended: Option<&str>| {
+            conn.execute(
+                "INSERT INTO attempts (node_id, attempt_no, holder, token, ttl_seconds,
+                                       started_at, expires_at, ended_at, end_reason)
+                 VALUES (?1, ?2, 'тест', ?3, 3600, ?4, ?4, ?5, ?6)",
+                rusqlite::params![node_id, no, format!("token-{no}"), started, ended, reason],
+            )
+            .expect("attempt");
+        };
+        let t = "2026-01-01T10:00:00Z";
+        insert(1, Some("completed"), t, Some(t));
+        insert(2, Some("released"), t, Some(t));
+        insert(3, Some("completed"), t, Some(t));
+        insert(4, Some("expired"), t, Some(t));
+        // Живая аренда в знаменатель не входит: она ещё не закончилась.
+        insert(5, None, t, None);
+
+        let report = report(&path, "2025-01-01T00:00:00Z", false).expect("report");
+        let leases = report.leases.expect("аренды в отчёте");
+        assert_eq!(leases.expired_in_window, 1);
+        assert_eq!(
+            leases.expired_share.map(|value| value.round()),
+            Some(25.0),
+            "доля считается от закрытых: {leases:?}"
+        );
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Аренда, взятая до окна и истёкшая внутри него, входит в окно.
+    ///
+    /// Подсчёт по `started_at` терял ровно те аренды, из-за которых вопрос и задан: длинную
+    /// работу начали раньше, она истекла позже, и в отчёте её не было.
+    #[test]
+    fn a_lease_that_expired_inside_the_window_counts_even_if_it_started_earlier() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-metrics-window-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("tasq.db");
+        crate::db::init_at(&path, "WIN", "Окно").expect("init");
+
+        let conn = crate::db::open(&path).expect("open");
+        let project_id: i64 = conn
+            .query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))
+            .expect("project");
+        conn.execute(
+            "INSERT INTO nodes (project_id, depth, seq, path, kind, title, status, priority,
+                                weight, created_at, updated_at)
+             VALUES (?1, 1, 1, '1', 'task', 'узел', 'idea', 'medium', 1.0, ?2, ?2)",
+            rusqlite::params![project_id, crate::db::now_iso()],
+        )
+        .expect("node");
+        let node_id = conn.last_insert_rowid();
+        // Начата 1 января, истекла 5 января; окно — с 4 января.
+        conn.execute(
+            "INSERT INTO attempts (node_id, attempt_no, holder, token, ttl_seconds,
+                                   started_at, expires_at, ended_at, end_reason)
+             VALUES (?1, 1, 'тест', 'token-w', 3600,
+                     '2026-01-01T10:00:00Z', '2026-01-05T10:00:00Z', '2026-01-05T10:00:00Z', 'expired')",
+            rusqlite::params![node_id],
+        )
+        .expect("attempt");
+
+        let report = report(&path, "2026-01-04T00:00:00Z", false).expect("report");
+        assert_eq!(
+            report.leases.expect("аренды").expired_in_window,
+            1,
+            "окно считается по моменту истечения"
+        );
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1193,7 +1193,9 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "ttl",
                 kind: Kind::Int,
                 required: false,
-                description: "Seconds, 60..28800",
+                // Дефолт назван в описании намеренно: агент, не видящий числа, не может решить,
+                // хватит ли ему времени, и узнаёт об истечении только по отказу.
+                description: "Seconds, default 3600, 60..28800",
                 cli: CliName::Same,
             },
         ],
