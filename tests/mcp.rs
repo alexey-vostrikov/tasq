@@ -730,3 +730,59 @@ fn a_held_read_transaction_is_reported_as_stalled_flush() {
         "после освобождения читателя данные так и не попали в основной файл"
     );
 }
+
+/// Ядро — минимальный набор, и оно тоже закрыто, а не только объявлено.
+///
+/// Проверяются обе стороны: инструмент, которого в ядре нет, отвергается вызовом (иначе профиль
+/// был бы косметикой), а инструмент, которым работают каждый день, доступен. Второе важнее
+/// первого: сузить каталог легко, а заметить, что отрезал нужное, — только по живому отказу.
+#[test]
+fn the_core_profile_keeps_the_daily_tools_and_refuses_the_rest() {
+    let dir = temp_dir("core-profile");
+    assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
+    assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
+
+    let responses = session(
+        &dir,
+        "core",
+        &[
+            initialize(),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                   "params": {"name": "note_save", "arguments": {"content": "нельзя"}}}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                   "params": {"name": "node_list", "arguments": {}}}),
+        ],
+    );
+
+    let tools = responses[1]["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(
+        tools.len() < tasq::surface::OPERATIONS.len(),
+        "ядро уже полного каталога: {}",
+        tools.len()
+    );
+    for daily in ["node_list", "node_update", "tasq_claim", "comment_add"] {
+        assert!(names.contains(&daily), "в ядре нет {daily}: {names:?}");
+    }
+    assert!(!names.contains(&"note_save"), "{names:?}");
+
+    let refused = &responses[2];
+    assert_eq!(refused["result"]["isError"], json!(true), "{refused}");
+    let payload: Value = serde_json::from_str(
+        refused["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text"),
+    )
+    .expect("json");
+    assert_eq!(payload["code"], json!("TOOL_NOT_IN_PROFILE"));
+
+    assert_eq!(
+        responses[3]["result"]["isError"],
+        json!(false),
+        "{}",
+        responses[3]
+    );
+}

@@ -86,15 +86,9 @@ pub fn measure(profile: Profile) -> Report {
 
 /// Отчёты по всем профилям — для гейта в CI.
 pub fn measure_all() -> Vec<Report> {
-    [
-        Profile::Full,
-        Profile::Agent,
-        Profile::ReadOnly,
-        Profile::Migration,
-    ]
-    .into_iter()
-    .map(measure)
-    .collect()
+    // Порядок профилей берётся из объявления (`Profile::ALL`): здесь он был третьей копией, и
+    // новый профиль появлялся в отчёте только после правки в двух местах.
+    Profile::ALL.iter().copied().map(measure).collect()
 }
 
 #[cfg(test)]
@@ -124,7 +118,10 @@ mod tests {
     #[test]
     fn narrower_profiles_are_cheaper() {
         let full = measure(Profile::Full);
+        let core = measure(Profile::Core);
         let agent = measure(Profile::Agent);
+        assert!(full.tokens > core.tokens, "full дороже core");
+        assert!(core.tokens <= 3_000, "core укладывается в свой предел");
         let read_only = measure(Profile::ReadOnly);
         let migration = measure(Profile::Migration);
         assert!(full.tokens > agent.tokens, "full дороже agent");

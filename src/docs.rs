@@ -158,12 +158,7 @@ fn render_tools() -> String {
     out.push_str("## Профили\n\n");
     out.push_str("| профиль | инструментов | бюджет, токенов | факт |\n");
     out.push_str("| --- | --- | --- | --- |\n");
-    for profile in [
-        Profile::Full,
-        Profile::Agent,
-        Profile::ReadOnly,
-        Profile::Migration,
-    ] {
+    for &profile in Profile::ALL {
         let report = budget::measure(profile);
         out.push_str(&format!(
             "| `{}` | {} | {} | {} |\n",
@@ -182,16 +177,11 @@ fn render_tools() -> String {
         let Some(definition) = tools::definition(name) else {
             continue;
         };
-        let profiles: Vec<&str> = [
-            Profile::Full,
-            Profile::Agent,
-            Profile::ReadOnly,
-            Profile::Migration,
-        ]
-        .into_iter()
-        .filter(|profile| profile.allows(name))
-        .map(Profile::as_str)
-        .collect();
+        let profiles: Vec<&str> = Profile::ALL
+            .iter()
+            .filter(|profile| profile.allows(name))
+            .map(|profile| profile.as_str())
+            .collect();
         let required: Vec<String> = definition["inputSchema"]["required"]
             .as_array()
             .map(|list| {

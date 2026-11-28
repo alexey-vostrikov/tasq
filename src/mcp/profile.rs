@@ -8,6 +8,12 @@
 pub enum Profile {
     /// Всё, включая миграцию и удаление.
     Full,
+    /// Рабочее ядро: только то, что реально вызывалось (замер по таблице `calls`, spec §13.2).
+    ///
+    /// Не заменяет `agent`: ядро отвечает на вопрос «что нужно всегда», а `agent` — «что
+    /// безопасно показать агенту». Поэтому `node_delete` и `node_move` в ядро входят (их зовут),
+    /// а в `agent` — нет.
+    Core,
     /// Повседневная работа агента: без delete/restore/move и без переноса данных.
     Agent,
     /// Только чтение: ни одна мутирующая команда не видна.
@@ -17,9 +23,24 @@ pub enum Profile {
 }
 
 impl Profile {
+    /// Все профили в порядке отображения: от полного к узкому.
+    ///
+    /// Список, а не перечисление по месту. Профили показываются в `docs/mcp-tools.md` и в таблице
+    /// `tasq tokens`; пока порядок задавался в каждом месте отдельно, новый профиль появлялся в
+    /// одном и забывался в другом — то есть ровно то расхождение копий, из-за которого здесь вообще
+    /// есть единое объявление.
+    pub const ALL: &[Profile] = &[
+        Profile::Full,
+        Profile::Core,
+        Profile::Agent,
+        Profile::ReadOnly,
+        Profile::Migration,
+    ];
+
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "full" => Some(Profile::Full),
+            "core" => Some(Profile::Core),
             "agent" => Some(Profile::Agent),
             "read-only" | "readonly" => Some(Profile::ReadOnly),
             "migration" => Some(Profile::Migration),
@@ -30,6 +51,7 @@ impl Profile {
     pub fn as_str(self) -> &'static str {
         match self {
             Profile::Full => "full",
+            Profile::Core => "core",
             Profile::Agent => "agent",
             Profile::ReadOnly => "read-only",
             Profile::Migration => "migration",
@@ -40,6 +62,7 @@ impl Profile {
     pub fn budget(self) -> usize {
         match self {
             Profile::Full => 6_000,
+            Profile::Core => 3_000,
             Profile::Agent => 4_000,
             Profile::ReadOnly => 2_000,
             Profile::Migration => 800,
@@ -63,6 +86,36 @@ impl Profile {
     pub fn tools(self) -> &'static [&'static str] {
         match self {
             Profile::Full => ALL_TOOLS,
+            // Состав — по замеру употребления, а не по замыслу: таблица `calls` в метрической
+            // базе за всё время работы, свёрнутая с именами CLI (одна операция зовётся `show` из
+            // CLI и `node_get` из MCP). Сюда попало всё, что вызывалось хотя бы раз и уложилось
+            // в 3 000 токенов; инструменты с нулём вызовов остаются в `full`.
+            //
+            // Границу двигать только вместе с новым замером: «мне понадобится» — не повод, иначе
+            // профиль вернётся к отметке 5 868, от которой его и отделяли.
+            Profile::Core => &[
+                "node_update",
+                "comment_add",
+                "node_create",
+                "node_get",
+                "tasq_claim",
+                "tasq_release",
+                "node_list",
+                "tasq_link",
+                "tasq_stats",
+                "activity_log",
+                "tasq_risk",
+                "tasq_renew",
+                "tasq_graph",
+                "node_delete",
+                "tasq_holdings",
+                "node_move",
+                "node_batch_update",
+                "tasq_next",
+                "comment_list",
+                "tasq_dashboard",
+                "tasq_burnup",
+            ],
             // Заметки и резервации не входят: за всё время работы в базе ноль заметок и
             // ни одной резервации вне TASQDEV, а вместе они стоят 324 токена из 4000. Оба
             // инструмента остаются в `full` и включаются там, где они нужны.
@@ -126,6 +179,19 @@ impl Profile {
                 "tasq_export",
             ],
         }
+    }
+
+    /// Имена всех профилей одной строкой — подсказка при неверном значении.
+    ///
+    /// Выводится из `ALL`, а не пишется рядом с обработчиком ошибки: строка «allowed: full, agent,
+    /// read-only, migration» стояла в трёх сообщениях и после добавления профиля врала во всех
+    /// трёх.
+    pub fn names_hint() -> String {
+        Self::ALL
+            .iter()
+            .map(|profile| profile.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// Показывает ли профиль инструмент.
@@ -227,7 +293,12 @@ mod tests {
 
     #[test]
     fn every_profile_is_a_subset_of_full() {
-        for profile in [Profile::Agent, Profile::ReadOnly, Profile::Migration] {
+        for profile in [
+            Profile::Core,
+            Profile::Agent,
+            Profile::ReadOnly,
+            Profile::Migration,
+        ] {
             for name in profile.tools() {
                 assert!(
                     ALL_TOOLS.contains(name),

@@ -3674,7 +3674,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     let profile =
                         mcp::profile::Profile::parse(value).ok_or_else(|| Error::InvalidValue {
                             field: "profile".to_string(),
-                            value: format!("{value} (allowed: full, agent, read-only, migration)"),
+                            value: format!(
+                                "{value} (allowed: {})",
+                                tasq::mcp::profile::Profile::names_hint()
+                            ),
                         })?;
                     vec![budget::measure(profile)]
                 }
@@ -3739,7 +3742,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 Some(value) => {
                     mcp::profile::Profile::parse(value).ok_or_else(|| Error::InvalidValue {
                         field: "profile".to_string(),
-                        value: format!("{value} (allowed: full, agent, read-only, migration)"),
+                        value: format!(
+                            "{value} (allowed: {})",
+                            tasq::mcp::profile::Profile::names_hint()
+                        ),
                     })?
                 }
                 // HTTP открывает тот же каталог, что stdio, но профиль по умолчанию здесь
@@ -3767,7 +3773,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             let profile =
                 mcp::profile::Profile::parse(profile).ok_or_else(|| Error::InvalidValue {
                     field: "profile".to_string(),
-                    value: format!("{profile} (allowed: full, agent, read-only, migration)"),
+                    value: format!(
+                        "{profile} (allowed: {})",
+                        tasq::mcp::profile::Profile::names_hint()
+                    ),
                 })?;
             let cwd = std::env::current_dir()?;
             let flush = if cli.flush == 0 {

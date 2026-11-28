@@ -19,10 +19,12 @@ fn run(args: &[&str]) -> (i32, String, String) {
 fn every_profile_fits_the_declared_budget() {
     let (code, stdout, stderr) = run(&["tokens"]);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    // Число профилей — у объявления: «4» здесь отставало от `Profile::ALL` на каждом новом
+    // профиле, и падал не бюджет, а арифметика в тесте.
     assert_eq!(
         stdout.matches(" ok").count(),
-        4,
-        "четыре профиля в бюджете:\n{stdout}"
+        tasq::mcp::profile::Profile::ALL.len(),
+        "все объявленные профили в бюджете:\n{stdout}"
     );
     assert!(!stdout.contains("OVER"), "{stdout}");
 }
