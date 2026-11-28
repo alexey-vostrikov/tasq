@@ -8,9 +8,9 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5868 |
-| `core` | 21 | 3000 | 2931 |
-| `agent` | 29 | 4000 | 3679 |
+| `full` | 48 | 6000 | 5873 |
+| `core` | 21 | 3000 | 2936 |
+| `agent` | 29 | 4000 | 3684 |
 | `read-only` | 18 | 2000 | 1992 |
 | `migration` | 6 | 800 | 597 |
 
@@ -36,7 +36,7 @@
 | `tasq_context` | full, agent, read-only | 101 | `ref` | Context chain to the node; procedure in tasq://skill/workflow |
 | `tasq_next` | full, core, agent, read-only | 111 | — | What to work on next, with the reason for the choice |
 | `tasq_claim` | full, core, agent | 205 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
-| `tasq_renew` | full, core, agent | 109 | `token` | Extend a lease before it expires |
+| `tasq_renew` | full, core, agent | 114 | `token` | Extend a lease before it expires |
 | `tasq_release` | full, core, agent | 142 | `token` | Close a lease: released, failed or completed |
 | `tasq_reserve` | full | 158 | `token` | Add or drop resources on a live lease: paths, globs and logical keys |
 | `tasq_holdings` | full, core, agent, read-only | 79 | — | Live leases and the resources they hold |

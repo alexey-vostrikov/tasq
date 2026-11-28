@@ -13,7 +13,7 @@ use crate::db::{self, iso_at, now_iso};
 use crate::error::{Error, Result};
 use crate::history;
 use crate::node;
-use crate::project::Project;
+use crate::project::{self, Project};
 use crate::resource;
 use crate::session;
 
@@ -590,6 +590,22 @@ fn load_attempt(conn: &Connection, token: &str) -> Result<StoredAttempt> {
     )
     .optional()?
     .ok_or(Error::NotYourAttempt)
+}
+
+/// Проект, к которому относится аренда.
+///
+/// Токен уникален и выдаётся на один узел одного проекта, поэтому проект — свойство аренды, а не
+/// входной параметр. Нужен, чтобы `renew` не требовал `--project`: требование создавало выбор там,
+/// где ответ уже известен, и при двух открытых арендах агент мог назвать не тот проект — ошибка
+/// всплыла бы чужой записью в журнале, а не отказом.
+pub fn project_of(conn: &Connection, token: &str) -> Result<Project> {
+    let attempt = load_attempt(conn, token)?;
+    let project_id: i64 = conn.query_row(
+        "SELECT project_id FROM nodes WHERE id = ?1",
+        params![attempt.node_id],
+        |row| row.get(0),
+    )?;
+    project::by_id(conn, project_id)
 }
 
 /// Освобождает аренду: закрывает попытку, снимает резервы, пишет статус узла.

@@ -1004,6 +1004,31 @@ fn open_reading(
     Ok((conn, project))
 }
 
+/// Соединение и проект, выведенный из аренды по токену, — для `renew` и `reserve`.
+///
+/// Названный `--project` здесь проверка, а не выбор: если он расходится с проектом аренды, это
+/// ошибка (`PROJECT_MISMATCH`), а не переключение. Токен выдан на узел одного проекта, и другого
+/// прочтения у него нет.
+fn open_by_token(
+    db_path: Option<&std::path::Path>,
+    project_key: Option<&str>,
+    token: &str,
+) -> Result<(Connection, Project)> {
+    let cwd = std::env::current_dir()?;
+    let path = db::discover(&cwd, db_path)?;
+    let conn = db::open_checked(&path)?;
+    let project = lease::project_of(&conn, token)?;
+    if let Some(named) = project_key
+        && !named.eq_ignore_ascii_case(&project.key)
+    {
+        return Err(Error::ProjectMismatch {
+            named: named.to_string(),
+            actual: project.key.clone(),
+        });
+    }
+    Ok((conn, project))
+}
+
 /// Соединение только для чтения и проект по ссылке на узел — для `show`, `history`, `ctx`, `time`.
 fn open_ref_reading(
     db_path: Option<&std::path::Path>,
@@ -2667,7 +2692,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         }
 
         Command::Renew { token, ttl } => {
-            let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
+            let (mut conn, project) =
+                open_by_token(cli.db.as_deref(), cli.project.as_deref(), token)?;
             let lease = lease::renew(&mut conn, &project, token, *ttl)?;
             if cli.json {
                 print_json(&lease);

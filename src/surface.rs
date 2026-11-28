@@ -1598,7 +1598,7 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "project",
                 kind: Kind::Str,
                 required: false,
-                description: "Project key; default: session",
+                description: "Lease project; optional, must match the lease if given",
                 cli: CliName::Same,
             },
             Arg {

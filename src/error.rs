@@ -49,6 +49,14 @@ pub enum Error {
     #[error("project {key} not found (known: {known})")]
     ProjectNotFound { key: String, known: String },
 
+    /// Названный проект не тот, к которому относится аренда.
+    ///
+    /// Возникает, когда команду, однозначную по токену (`renew`), запустили с чужим `--project`.
+    /// Это не выбор проекта, а расхождение: продлить аренду чужого проекта нельзя, и молча
+    /// продлить «по ключу» значило бы записать в журнал одного проекта событие другого.
+    #[error("lease belongs to project {actual}, not {named}")]
+    ProjectMismatch { named: String, actual: String },
+
     /// Удаление непустого проекта без явного согласия.
     #[error(
         "project {key} still has {nodes} live node(s); use --force to delete it with everything"
@@ -252,6 +260,7 @@ impl Error {
             Error::MigrationBusy { .. } => "MIGRATION_BUSY",
             Error::DuplicateKey(_) => "DUPLICATE_KEY",
             Error::ProjectNotFound { .. } => "PROJECT_NOT_FOUND",
+            Error::ProjectMismatch { .. } => "PROJECT_MISMATCH",
             Error::ProjectNotEmpty { .. } => "PROJECT_NOT_EMPTY",
             Error::LastProject(_) => "LAST_PROJECT",
             Error::InvalidKey(_) => "INVALID_KEY",
@@ -317,6 +326,9 @@ impl Error {
             }
             Error::DuplicateKey(_) => "pick another key or reuse the existing project",
             Error::ProjectNotFound { .. } => "run `tasq list projects` to see the available keys",
+            Error::ProjectMismatch { .. } => {
+                "drop --project or name the project the lease belongs to"
+            }
             Error::ProjectNotEmpty { .. } => {
                 "archive it instead, or pass --force to delete the content"
             }
@@ -460,6 +472,10 @@ mod tests {
             Error::ProjectNotEmpty {
                 key: "TASQ".to_string(),
                 nodes: 3,
+            },
+            Error::ProjectMismatch {
+                named: "RRL".to_string(),
+                actual: "TASQ".to_string(),
             },
             Error::LastProject("TASQ".to_string()),
             Error::InvalidKey("toolongkey".to_string()),

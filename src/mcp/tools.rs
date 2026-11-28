@@ -55,6 +55,25 @@ impl Context {
         crate::project::select(&self.conn, None)
     }
 
+    /// Проект, к которому относится аренда; названный `project` — проверка, а не выбор.
+    ///
+    /// Токен выдан на узел одного проекта, поэтому спрашивать проект у клиента незачем: раньше
+    /// `tasq_renew` требовал его и отказывал с `PROJECT_REQUIRED` там, где ответ уже есть в данных.
+    /// Если клиент всё же назвал проект и он не тот — отказ `PROJECT_MISMATCH`, а не тихое
+    /// переключение: продление записало бы событие в журнал чужого проекта.
+    fn project_of_lease(&self, args: &Value, token: &str) -> Result<Project> {
+        let actual = crate::lease::project_of(&self.conn, token)?;
+        match arg_str(args, "project") {
+            Some(named) if !named.eq_ignore_ascii_case(&actual.key) => {
+                Err(Error::ProjectMismatch {
+                    named: named.to_string(),
+                    actual: actual.key.clone(),
+                })
+            }
+            _ => Ok(actual),
+        }
+    }
+
     /// Ключ активного проекта для ответов (`null`, если проект не выбран).
     fn active_key(&self) -> Value {
         match &self.active {
@@ -724,11 +743,12 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             Ok(text(&held))
         }
         "tasq_renew" => {
-            let project = ctx.project(args)?;
+            let token = req_str(args, "token")?;
+            let project = ctx.project_of_lease(args, token)?;
             let renewed = lease::renew(
                 &mut ctx.conn,
                 &project,
-                req_str(args, "token")?,
+                token,
                 arg_i64(args, "ttl").unwrap_or(lease::DEFAULT_TTL),
             )?;
             Ok(text(&renewed))
