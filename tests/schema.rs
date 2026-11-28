@@ -248,6 +248,7 @@ fn an_outdated_database_refuses_to_open_and_migrates_on_command() {
              DROP TRIGGER comments_fts_ad;
              DROP TRIGGER comments_fts_au;
              DROP TABLE comments_fts;
+             ALTER TABLE nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
              UPDATE meta SET value = '10' WHERE key = 'schema_version';",
         )
         .expect("откат к v10");

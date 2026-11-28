@@ -249,7 +249,7 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         let mut sql = String::from(
             "SELECT id, parent_id, depth, seq, path, kind, title, description, description_locked,
                     status, priority, assigned_to, weight, estimated_hours, due_date, branch,
-                    source_ref, tags, metadata, sort_order, archived_at, deleted_at,
+                    source_ref, metadata, sort_order, archived_at, deleted_at,
                     created_at, updated_at
              FROM nodes WHERE project_id = ?1",
         );
@@ -259,7 +259,14 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         sql.push_str(" ORDER BY path");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![project.id], |row| {
-            Ok(json!({
+            Ok({
+                // В дампе теги остаются отдельным полем: файл читают люди и чужие инструменты,
+                // и «теги лежат внутри metadata» — деталь хранения, а не формата обмена.
+                let raw_metadata: String = row.get(17)?;
+                let (tags, metadata) = crate::node::split_metadata_value(
+                    &serde_json::from_str(&raw_metadata).unwrap_or_default(),
+                );
+                json!({
                 "id": row.get::<_, i64>(0)?,
                 "parent_id": row.get::<_, Option<i64>>(1)?,
                 "depth": row.get::<_, i64>(2)?,
@@ -277,14 +284,15 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
                 "due_date": row.get::<_, Option<String>>(14)?,
                 "branch": row.get::<_, Option<String>>(15)?,
                 "source_ref": row.get::<_, Option<String>>(16)?,
-                "tags": row.get::<_, String>(17)?,
-                "metadata": row.get::<_, String>(18)?,
-                "sort_order": row.get::<_, i64>(19)?,
-                "archived_at": row.get::<_, Option<String>>(20)?,
-                "deleted_at": row.get::<_, Option<String>>(21)?,
-                "created_at": row.get::<_, String>(22)?,
-                "updated_at": row.get::<_, String>(23)?,
-            }))
+                "tags": tags,
+                "metadata": metadata,
+                "sort_order": row.get::<_, i64>(18)?,
+                "archived_at": row.get::<_, Option<String>>(19)?,
+                "deleted_at": row.get::<_, Option<String>>(20)?,
+                "created_at": row.get::<_, String>(21)?,
+                "updated_at": row.get::<_, String>(22)?,
+                })
+            })
         })?;
         for row in rows {
             nodes.push(row?);
@@ -841,10 +849,10 @@ pub fn import(
         tx.execute(
             "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                                 description_locked, status, priority, assigned_to, weight,
-                                estimated_hours, due_date, branch, source_ref, tags, metadata,
+                                estimated_hours, due_date, branch, source_ref, metadata,
                                 sort_order, archived_at, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23)",
+                     ?18, ?19, ?20, ?21, ?22)",
             params![
                 project.id,
                 parent_id,
@@ -863,8 +871,11 @@ pub fn import(
                 node.due_date,
                 node.branch,
                 node.source_ref,
-                node.tags,
-                node.metadata,
+                // Дамп приносит теги и metadata раздельно, база хранит их вместе.
+                crate::node::join_metadata(
+                    &serde_json::from_str::<Vec<String>>(&node.tags).unwrap_or_default(),
+                    &serde_json::from_str(&node.metadata).unwrap_or_default(),
+                ),
                 node.sort_order,
                 node.archived_at,
                 node.created_at,
@@ -1369,10 +1380,10 @@ pub fn import_saga(
         tx.execute(
             "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                                 description_locked, status, priority, assigned_to, weight,
-                                estimated_hours, due_date, branch, source_ref, tags, metadata,
+                                estimated_hours, due_date, branch, source_ref, metadata,
                                 sort_order, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1.0, ?13, ?14, ?15, ?16,
-                     ?17, ?18, 0, ?19, ?20)",
+                     ?17, 0, ?18, ?19)",
             params![
                 project.id,
                 parent_id,
@@ -1390,8 +1401,10 @@ pub fn import_saga(
                 node.due_date,
                 node.branch,
                 node.source_ref,
-                node.tags,
-                serde_json::to_string(&metadata).unwrap_or_else(|_| "{}".to_string()),
+                crate::node::join_metadata_json(
+                    &serde_json::from_str::<Vec<String>>(&node.tags).unwrap_or_default(),
+                    &metadata,
+                ),
                 node.created_at,
                 node.updated_at,
             ],

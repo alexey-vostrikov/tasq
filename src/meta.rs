@@ -31,8 +31,15 @@ pub const NODE_SAGA_ID: &str = "saga_id";
 /// Неизвестное значение читается как строгое: опечатка в настройке не должна ослаблять правило.
 pub const PROJECT_REOPEN: &str = "reopen";
 
+/// `nodes.metadata.tags` — метки узла массивом строк.
+///
+/// Ключ зарезервирован: его читает и пишет сам tasq (`--tag`, `--untag`, `ls --tag`), и человек
+/// не должен задать его через `--meta` — значение было бы одним, а форматов два. Единственный
+/// нестроковый ключ в `metadata`: остальные приводятся к тексту.
+pub const NODE_TAGS: &str = "tags";
+
 /// Ключи `nodes.metadata`, которые пишет или читает сам tasq.
-pub const NODE_RESERVED: &[&str] = &[NODE_SAGA_ID];
+pub const NODE_RESERVED: &[&str] = &[NODE_SAGA_ID, NODE_TAGS];
 
 /// Ключи `projects.metadata`, которые читает сам tasq.
 pub const PROJECT_RESERVED: &[&str] = &[PROJECT_REOPEN];

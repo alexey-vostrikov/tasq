@@ -195,8 +195,99 @@ fn parse_json<T: serde::de::DeserializeOwned + Default>(
     })
 }
 
+/// Теги и свободные поля из одной колонки `metadata`.
+///
+/// Теги лежат в ней массивом: `{"tags":["api","dns"],"saga_id":"x"}`. Наружу они по-прежнему два
+/// поля — `--tag` и `--meta` разные команды с разным смыслом, и склеивать их значило бы заставить
+/// человека помнить про внутренний формат. Внутри `metadata` теги — единственный нестроковый
+/// ключ: остальные значения приводятся к тексту, потому что `--meta key=value` и импорт из чужого
+/// дампа иначе давали бы разные типы одного поля.
+///
+/// Старый вид — теги строкой с JSON внутри — тоже принимается: так их пишет
+/// `normalise_metadata_json` на границе с чужими данными, и второе правило чтения дешевле, чем
+/// поиск расхождений в базах, обновлённых в разное время.
+pub fn split_metadata_value(
+    value: &serde_json::Value,
+) -> (Vec<String>, std::collections::BTreeMap<String, String>) {
+    let mut tags: Vec<String> = Vec::new();
+    let mut map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    if let Some(object) = value.as_object() {
+        for (key, value) in object {
+            if key == "tags" {
+                tags = match value {
+                    serde_json::Value::Array(items) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect(),
+                    serde_json::Value::String(raw) => {
+                        serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
+                    }
+                    _ => Vec::new(),
+                };
+            } else {
+                map.insert(
+                    key.clone(),
+                    match value {
+                        serde_json::Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    },
+                );
+            }
+        }
+    }
+    let mut unique: std::collections::BTreeSet<String> =
+        tags.into_iter().map(|tag| tag.trim().to_string()).collect();
+    unique.remove("");
+    (unique.into_iter().collect(), map)
+}
+
+/// То же, но колонка уже разобрана в `BTreeMap`: нужно там, где метаданные правились в коде.
+pub fn split_metadata(
+    mut metadata: std::collections::BTreeMap<String, String>,
+) -> (Vec<String>, std::collections::BTreeMap<String, String>) {
+    let tags = metadata
+        .remove("tags")
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default();
+    (tags, metadata)
+}
+
+/// Обратное: свободные поля вместе с тегами — для записи в `metadata`.
+pub fn join_metadata(
+    tags: &[String],
+    metadata: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let mut object = serde_json::Map::new();
+    for (key, value) in metadata {
+        if key == "tags" {
+            continue;
+        }
+        object.insert(key.clone(), serde_json::Value::String(value.clone()));
+    }
+    let normalised: Vec<String> = serde_json::from_str(&normalise_tags(tags)).unwrap_or_default();
+    if !normalised.is_empty() {
+        object.insert(
+            "tags".to_string(),
+            serde_json::Value::Array(
+                normalised
+                    .into_iter()
+                    .map(serde_json::Value::String)
+                    .collect(),
+            ),
+        );
+    }
+    serde_json::to_string(&object).expect("сериализуемо")
+}
+
+/// То же, но свободные поля приходят произвольным JSON (saga-импорт, дампы).
+pub fn join_metadata_json(tags: &[String], metadata: &serde_json::Value) -> String {
+    let (_, map) = split_metadata_value(metadata);
+    join_metadata(tags, &map)
+}
+
 fn map_node(row: &Row<'_>, project: &Project) -> rusqlite::Result<Node> {
     let path: String = row.get("path")?;
+    let (tags, metadata) = split_metadata_value(&parse_json::<serde_json::Value>(row, "metadata")?);
     Ok(Node {
         id: row.get("id")?,
         dot_id: project.dot_id(&path),
@@ -217,8 +308,8 @@ fn map_node(row: &Row<'_>, project: &Project) -> rusqlite::Result<Node> {
         due_date: row.get("due_date")?,
         branch: row.get("branch")?,
         source_ref: row.get("source_ref")?,
-        tags: parse_json(row, "tags")?,
-        metadata: parse_json(row, "metadata")?,
+        tags,
+        metadata,
         archived_at: row.get("archived_at")?,
         lease_holder: row.get("lease_holder")?,
         lease_expires_at: row.get("lease_expires_at")?,
@@ -428,11 +519,11 @@ pub fn create(conn: &mut Connection, project: &Project, req: NewNode<'_>) -> Res
     let now = now_iso();
     // Метки пишутся сразу: `update` после `create` дал бы в журнале две записи на один факт
     // («узел создан» и «узлу добавлены метки»), и первая из них была бы неполной.
-    let tags_json = normalise_tags(req.tags.unwrap_or(&[]));
+    let initial_metadata = join_metadata(req.tags.unwrap_or(&[]), &Default::default());
     tx.execute(
         "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                             status, priority, weight, estimated_hours, due_date, branch, source_ref,
-                            tags, sort_order, created_at, updated_at)
+                            metadata, sort_order, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?11, ?17, ?17)",
         params![
             project.id,
@@ -450,7 +541,7 @@ pub fn create(conn: &mut Connection, project: &Project, req: NewNode<'_>) -> Res
             req.due_date,
             req.branch,
             req.source_ref,
-            tags_json,
+            initial_metadata,
             now,
         ],
     )?;
@@ -636,7 +727,7 @@ pub fn update(
     patch: Patch<'_>,
 ) -> Result<Node> {
     // Проект берётся из ссылки: правка уходит туда, куда указывает адрес узла.
-    let (project, node) = resolve_with_project(conn, project, reference)?;
+    let (project, mut node) = resolve_with_project(conn, project, reference)?;
     if node.archived_at.is_some() {
         return Err(Error::AlreadyInState {
             dot_id: node.dot_id.clone(),
@@ -811,12 +902,15 @@ pub fn update(
         }
         let next: Vec<String> = tags.into_iter().collect();
         if next != node.tags {
+            // Одна колонка — одна правка: теги лежат в `metadata`, и «изменить теги» значит
+            // переписать `metadata` целиком. Отдельной колонки `tags` в схеме больше нет.
             changes.push(Change {
-                column: "tags",
-                value: Value::Text(normalise_tags(&next)),
-                old: Some(normalise_tags(&node.tags)),
-                new: Some(normalise_tags(&next)),
+                column: "metadata",
+                value: Value::Text(join_metadata(&next, &node.metadata)),
+                old: Some(join_metadata(&node.tags, &node.metadata)),
+                new: Some(join_metadata(&next, &node.metadata)),
             });
+            node.tags = next;
         }
     }
     if !patch.meta_set.is_empty() || !patch.meta_remove.is_empty() {
@@ -829,6 +923,16 @@ pub fn update(
                     value: "empty key".to_string(),
                 });
             }
+            // Только `tags`, и только потому, что это массив, а `--meta` умеет строки: запись
+            // `--meta tags=api` создала бы второй формат одного поля — ровно то, от чего
+            // избавлялись слиянием колонок. Остальные зарезервированные ключи строковые, и
+            // писать их через `--meta` можно: так их и заполняет импорт.
+            if key == crate::meta::NODE_TAGS {
+                return Err(Error::InvalidValue {
+                    field: "meta".to_string(),
+                    value: format!("{key} is reserved; use the dedicated command"),
+                });
+            }
             metadata.insert(key.to_string(), value.clone());
         }
         for key in patch.meta_remove {
@@ -837,9 +941,9 @@ pub fn update(
         if metadata != node.metadata {
             changes.push(Change {
                 column: "metadata",
-                value: Value::Text(normalise_metadata(&metadata)),
-                old: Some(normalise_metadata(&node.metadata)),
-                new: Some(normalise_metadata(&metadata)),
+                value: Value::Text(join_metadata(&node.tags, &metadata)),
+                old: Some(join_metadata(&node.tags, &node.metadata)),
+                new: Some(join_metadata(&node.tags, &metadata)),
             });
         }
     }
@@ -1135,7 +1239,9 @@ pub fn list(conn: &Connection, project: &Project, filter: &Filter<'_>) -> Result
     if let Some(tag) = filter.tag {
         // `json_each` по колонке меток: сравнение в SQL, а не разбор JSON в Rust — иначе фильтр
         // читал бы все узлы проекта и отбрасывал их после, ровно как это было с `limit`.
-        sql.push_str(" AND EXISTS (SELECT 1 FROM json_each(e.tags) WHERE json_each.value = ?)");
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM json_each(json(json_extract(e.metadata, '$.tags'))) WHERE json_each.value = ?)",
+        );
         values.push(Value::Text(tag.to_string()));
     }
     if filter.overdue {
@@ -1300,7 +1406,9 @@ pub fn list_all(conn: &Connection, filter: &Filter<'_>) -> Result<Vec<Node>> {
     if let Some(tag) = filter.tag {
         // `json_each` по колонке меток: сравнение в SQL, а не разбор JSON в Rust — иначе фильтр
         // читал бы все узлы проекта и отбрасывал их после, ровно как это было с `limit`.
-        sql.push_str(" AND EXISTS (SELECT 1 FROM json_each(e.tags) WHERE json_each.value = ?)");
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM json_each(json(json_extract(e.metadata, '$.tags'))) WHERE json_each.value = ?)",
+        );
         values.push(Value::Text(tag.to_string()));
     }
     if !filter.exclude_projects.is_empty() {

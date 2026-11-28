@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v11**.
+Версия схемы: **v12**.
 
 ## Таблицы
 
@@ -155,7 +155,6 @@ CREATE TABLE "nodes" (
   due_date           TEXT,
   branch             TEXT,
   source_ref         TEXT,
-  tags               TEXT NOT NULL DEFAULT '[]',
   metadata           TEXT NOT NULL DEFAULT '{}',
   content_hash       TEXT,
   sort_order         INTEGER NOT NULL DEFAULT 0,

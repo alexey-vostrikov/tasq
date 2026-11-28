@@ -33,11 +33,15 @@ fn temp_dir(tag: &str) -> PathBuf {
 /// но ещё не запускавшего ни одной команды на новой схеме.
 fn roll_back_to_v10(path: &Path) {
     let conn = db::open(path).expect("open");
+    // Откат должен вернуть схему, а не только число в `meta`: иначе миграция 11 не найдёт
+    // таблицы индекса, а 12 — колонки `tags`, которую сама же и удалила. Версия без схемы —
+    // это не «старая база», а испорченная.
     conn.execute_batch(
         "DROP TRIGGER comments_fts_ai;
          DROP TRIGGER comments_fts_ad;
          DROP TRIGGER comments_fts_au;
          DROP TABLE comments_fts;
+         ALTER TABLE nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
          UPDATE meta SET value = '10' WHERE key = 'schema_version';",
     )
     .expect("откат к v10");
