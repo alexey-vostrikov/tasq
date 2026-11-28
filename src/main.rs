@@ -159,9 +159,12 @@ enum Command {
         /// Reference to the code this work touches
         #[arg(long)]
         source: Option<String>,
-        /// Git branch this node belongs to; without a value — the current branch
+        /// Git branch this node belongs to; defaults to the current branch
         #[arg(long, value_name = "NAME", num_args = 0..=1)]
         branch: Option<Option<String>>,
+        /// Leave the branch empty even inside a repository
+        #[arg(long, conflicts_with = "branch")]
+        no_branch: bool,
         /// Tag; repeatable (`--tag api --tag dns`)
         #[arg(long = "tag", value_name = "NAME")]
         tags: Vec<String>,
@@ -1963,12 +1966,22 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             estimate,
             source,
             branch,
+            no_branch,
             tags,
         } => {
             let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
             let kind = match kind {
                 Some(value) => Some(parse_kind(value)?),
                 None => None,
+            };
+            // Ветка ставится сама, если процесс внутри репозитория: замер по четырём проектам
+            // показал ноль заполнений из 356 узлов — флаг `--branch` никто не помнит, а поле
+            // при этом связано с фильтром `ls --branch`. Вне git значения нет, и это не ошибка:
+            // придумывать ветку там не из чего. `--no-branch` — явный отказ.
+            let branch_value = if *no_branch {
+                None
+            } else {
+                git::resolve(branch.as_ref()).or_else(git::current_branch)
             };
             let created = node::create(
                 &mut conn,
@@ -1983,7 +1996,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     estimated_hours: *estimate,
                     weight: *weight,
                     source_ref: source.as_deref(),
-                    branch: git::resolve(branch.as_ref()).as_deref(),
+                    branch: branch_value.as_deref(),
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;

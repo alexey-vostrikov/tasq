@@ -126,7 +126,8 @@ tasq add [ОПЦИИ]
 | `--weight` | `WEIGHT` | — | Weight for burn-up, default 1 |
 | `--estimate` | `ESTIMATE` | — | Estimated hours |
 | `--source` | `SOURCE` | — | Reference to the code this work touches |
-| `--branch` | `NAME` | — | Git branch this node belongs to; without a value — the current branch |
+| `--branch` | `NAME` | — | Git branch this node belongs to; defaults to the current branch |
+| `--no-branch` | — | — | Leave the branch empty even inside a repository |
 | `--tag` | `NAME` | — | Tag; repeatable (`--tag api --tag dns`) |
 
 ## `show`

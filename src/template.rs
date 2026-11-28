@@ -29,6 +29,14 @@ pub struct TemplateNode {
     pub estimate: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    /// Срок в днях от момента применения: `7` — через неделю.
+    ///
+    /// Дни, а не дата, потому что шаблон переиспользуемый: абсолютная дата протухает в день
+    /// своего наступления, и второй прогон того же шаблона создаёт просроченные узлы. Именно
+    /// так и оказался мёртвым `due_date` — из 356 узлов срок не выставлен ни у одного, потому
+    /// что ставить его было нечем.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_in_days: Option<i64>,
     /// Метки узла; в них тоже работают `{переменные}`, как в заголовке и описании.
     ///
     /// Это то, чего не хватало при переносе из предшественника: там у задачи шаблона были
@@ -492,24 +500,26 @@ pub fn apply(
         });
     }
 
-    let mut created: Vec<String> = Vec::new();
-    let mut rekinded = 0usize;
     let parent_dot = match parent_ref {
         Some(reference) => Some(node::resolve(conn, project, reference)?.dot_id),
         None => None,
     };
 
+    // Вне репозитория ветки нет — и это не ошибка, а отсутствие источника.
+    let ctx = TreeContext {
+        project,
+        values,
+        branch: crate::git::current_branch(),
+    };
+    let mut progress = Progress {
+        created: Vec::new(),
+        rekinded: 0,
+    };
     for item in &template.tree.nodes {
-        spawn(
-            conn,
-            project,
-            item,
-            parent_dot.as_deref(),
-            values,
-            &mut created,
-            &mut rekinded,
-        )?;
+        spawn(conn, &ctx, item, parent_dot.as_deref(), &mut progress)?;
     }
+    let created = progress.created;
+    let rekinded = progress.rekinded;
     // Без родителя узлы создаются в корне проекта, и «родитель» — ключ проекта.
     // `dot_id("-")` давал бы «TASQ--»: такая строка выглядит как ссылка на узел,
     // но ни на что не указывает.
@@ -524,15 +534,59 @@ pub fn apply(
     })
 }
 
+/// Календарная дата через `days` дней от сегодняшнего дня (UTC).
+///
+/// Границы 0..=3650 выбраны не для красоты: отрицательное значение дало бы узел, рождённый
+/// просроченным, а срок в тридцать лет — это опечатка, которую лучше назвать сразу, чем
+/// хранить. Верхняя граница — десять лет: дальше планировать нечего.
+fn due_in(days: Option<i64>) -> Result<Option<String>> {
+    use time::format_description::well_known::Iso8601;
+    use time::{Duration, OffsetDateTime};
+    let Some(days) = days else {
+        return Ok(None);
+    };
+    if !(0..=3650).contains(&days) {
+        return Err(Error::InvalidValue {
+            field: "due_in_days".to_string(),
+            value: days.to_string(),
+        });
+    }
+    let day = OffsetDateTime::now_utc().date() + Duration::days(days);
+    let text = day
+        .format(&Iso8601::DATE)
+        .map_err(|_| Error::InvalidValue {
+            field: "due_in_days".to_string(),
+            value: days.to_string(),
+        })?;
+    Ok(Some(text))
+}
+
+/// То, что одинаково для всех узлов дерева.
+///
+/// Отдельной структурой, а не пятью аргументами: у `spawn` было восемь параметров, и clippy
+/// справедливо заметил, что в такой подписи легко перепутать местами два `&mut`. Ветка здесь
+/// потому, что она одна на всё дерево — спрашивать git у каждого узла значило бы получить одно
+/// и то же столько раз, сколько узлов в шаблоне.
+struct TreeContext<'a> {
+    project: &'a Project,
+    values: &'a [(String, String)],
+    branch: Option<String>,
+}
+
+/// Что накопилось за обход дерева.
+struct Progress {
+    created: Vec<String>,
+    rekinded: usize,
+}
+
 fn spawn(
     conn: &mut Connection,
-    project: &Project,
+    ctx: &TreeContext<'_>,
     item: &TemplateNode,
     parent: Option<&str>,
-    values: &[(String, String)],
-    created: &mut Vec<String>,
-    rekinded: &mut usize,
+    progress: &mut Progress,
 ) -> Result<String> {
+    let values = ctx.values;
     let title = render(&item.title, values)?;
     let description = match &item.description {
         Some(text) => Some(render(text, values)?),
@@ -550,37 +604,29 @@ fn spawn(
     // Раньше он отказывал — и отказ называл глубину, то есть человек чинил не то.
     let node = node::create(
         conn,
-        project,
+        ctx.project,
         NewNode {
             parent,
             title: &title,
             kind: None,
             description: description.as_deref(),
             priority: item.priority.as_deref(),
-            due_date: None,
+            due_date: due_in(item.due_in_days)?.as_deref(),
             estimated_hours: item.estimate,
             weight: item.weight,
             source_ref: None,
-            branch: None,
+            branch: ctx.branch.as_deref(),
             tags: (!tags.is_empty()).then_some(tags.as_slice()),
         },
     )?;
     if let Some(declared) = &item.kind
         && declared != &node.kind
     {
-        *rekinded += 1;
+        progress.rekinded += 1;
     }
-    created.push(node.dot_id.clone());
+    progress.created.push(node.dot_id.clone());
     for child in &item.children {
-        spawn(
-            conn,
-            project,
-            child,
-            Some(&node.dot_id),
-            values,
-            created,
-            rekinded,
-        )?;
+        spawn(conn, ctx, child, Some(&node.dot_id), progress)?;
     }
     Ok(node.dot_id)
 }

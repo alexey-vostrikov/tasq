@@ -448,7 +448,10 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     estimated_hours: arg_f64(args, "estimated_hours"),
                     weight: arg_f64(args, "weight"),
                     source_ref: None,
-                    branch: None,
+                    // Ветка берётся у git, если сервер запущен внутри репозитория: то же
+                    // правило, что у `tasq add`. Ноль заполнений из 356 узлов говорят, что
+                    // поле без этого остаётся мёртвым, хотя связывает узел с кодом.
+                    branch: crate::git::current_branch().as_deref(),
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;
