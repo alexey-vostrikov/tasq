@@ -53,9 +53,12 @@ pub struct Audit {
     pub metrics_present: bool,
     /// Все инструменты каталога, которые за окно ни разу не звали.
     pub unused_tools: Vec<UnusedTool>,
-    /// Сколько токенов стоит всё непозванное: то, что платит каждый, кому это не нужно.
+    /// Насколько дешевле стал бы каталог без непозванных инструментов.
+    ///
+    /// Разница каталогов (`measure(full) - catalogue(called)`), а не сумма отдельных схем: только
+    /// так она складывается с `total_tokens` в долю, которую можно пересчитать.
     pub unused_tokens: usize,
-    /// Стоимость всего каталога — знаменатель для доли.
+    /// Стоимость всего каталога — то же число, что печатает `tasq tokens --profile full`.
     pub total_tokens: usize,
     /// Поля узлов, пустые во всех проектах.
     pub empty_fields: Vec<FieldUse>,
@@ -170,18 +173,19 @@ pub fn report(db_path: &Path, since: &str) -> Result<Audit> {
         .collect();
 
     let mut unused_tools = Vec::new();
-    let mut unused_tokens = 0;
     for op in surface::OPERATIONS {
         let names = counter_names(op);
         if names.iter().any(|name| called.contains(name)) {
             continue;
         }
+        // Цена в списке — схема сама по себе: она отвечает «насколько дорог этот инструмент»,
+        // а не «сколько вернётся, если убрать все непозванные разом». Для второго — разница
+        // каталогов ниже, и это разные вопросы.
         let tokens = per_tool
             .iter()
             .find(|(name, _)| name == op.tool)
             .map(|(_, tokens)| *tokens)
             .unwrap_or(0);
-        unused_tokens += tokens;
         unused_tools.push(UnusedTool {
             tool: op.tool.to_string(),
             tokens,
@@ -218,11 +222,25 @@ pub fn report(db_path: &Path, since: &str) -> Result<Audit> {
     }
     let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))?;
 
+    // Доля считается разницей каталогов, а не суммой отдельных схем: в каталоге есть оболочка и
+    // разделители, и «сумма схем» на полном профиле расходится с `tasq tokens` на несколько
+    // десятков токенов. Два числа для одного факта — ровно то, из-за чего этот отчёт однажды уже
+    // пришлось объяснять.
+    let total_tokens = budget::measure(Profile::Full).tokens;
+    let unused_names: std::collections::BTreeSet<&str> =
+        unused_tools.iter().map(|tool| tool.tool.as_str()).collect();
+    let kept: Vec<&str> = crate::surface::OPERATIONS
+        .iter()
+        .map(|op| op.tool)
+        .filter(|tool| !unused_names.contains(tool))
+        .collect();
+    let unused_tokens = total_tokens.saturating_sub(budget::catalogue_tokens(&kept));
+
     Ok(Audit {
         since: since.to_string(),
         metrics_present: metrics_file.is_file(),
         unused_tokens,
-        total_tokens: per_tool.iter().map(|(_, tokens)| *tokens).sum(),
+        total_tokens,
         unused_tools,
         empty_fields,
         used_fields,
@@ -372,6 +390,45 @@ mod field_checks {
         // Сейчас свободных полей нет: каждое чем-то заполняется. Тест оставлен, потому что
         // появление первого свободного поля — решение, и его причина обязана быть записана.
         let _ = problems;
+    }
+
+    /// Знаменатель отчёта — ровно то число, которое печатает `tasq tokens --profile full`.
+    ///
+    /// Пока это было не так, `stat --unused` показывал долю от суммы отдельных схем (5926), а
+    /// `tokens` называл каталог (5883), и всякий, кто сверял два вывода, получал два ответа на
+    /// один вопрос. Проверка не записывает число: она берёт его у того же `budget`, что и
+    /// `tokens`, поэтому разойтись они не могут.
+    #[test]
+    fn the_denominator_is_the_catalogue_cost() {
+        let dir = std::env::temp_dir().join(format!(
+            "tasq-audit-total-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let db = dir.join("tasq.db");
+        crate::db::migrate(&db).expect("миграции");
+
+        let audit = report(&db, "1970-01-01T00:00:00.000Z").expect("отчёт");
+        assert_eq!(
+            audit.total_tokens,
+            crate::budget::measure(Profile::Full).tokens,
+            "знаменатель отчёта и `tasq tokens --profile full` обязаны совпадать"
+        );
+        // Счётчик вызовов пуст, значит непозвано всё. Разница каталогов при этом НЕ равна
+        // каталогу: пустой `{"tools":[]}` тоже чего-то стоит, и эта оболочка остаётся, сколько бы
+        // инструментов ни убрали. Проверяется именно это, а не «почти равно».
+        let empty = crate::budget::catalogue_tokens(&[]);
+        assert_eq!(audit.unused_tokens + empty, audit.total_tokens);
+        assert!(
+            empty > 0,
+            "оболочка пустого каталога не может стоить ноль токенов"
+        );
+        assert_eq!(audit.unused_tools.len(), crate::surface::OPERATIONS.len());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Отчёт по полям и объявление источников говорят об одних и тех же полях.

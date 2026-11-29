@@ -45,6 +45,21 @@ pub struct Report {
     pub per_tool: Vec<ToolCost>,
 }
 
+/// Стоимость каталога из названных инструментов — в том же виде, в каком его отдаёт `tools/list`.
+///
+/// Нужно, чтобы ответить «сколько стоило бы без этих инструментов» честной разницей, а не суммой
+/// отдельных схем. Сумма отдельных схем не равна каталогу: в каталоге есть оболочка
+/// (`{"tools":[…]}`), запятые и скобки, и разница на полном профиле — около сорока токенов.
+/// Пока это не различали, `stat --unused` и `tokens` называли два разных числа для одного факта.
+pub fn catalogue_tokens(names: &[&str]) -> usize {
+    let catalogue: Vec<serde_json::Value> = names
+        .iter()
+        .filter_map(|name| tools::definition(name))
+        .collect();
+    let payload = serde_json::json!({ "tools": catalogue });
+    count_tokens(&serde_json::to_string(&payload).expect("serialisable"))
+}
+
 /// Стоимость каталога профиля.
 pub fn measure(profile: Profile) -> Report {
     let catalogue: Vec<serde_json::Value> = profile

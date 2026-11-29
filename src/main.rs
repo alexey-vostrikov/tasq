@@ -1438,16 +1438,15 @@ fn print_board(board: &overview::Board) {
 /// приговор. Поэтому в шапке стоит окно и оговорка про семейства, иначе «23 инструмента не
 /// звались» читается как «23 лишних».
 fn print_audit(audit: &audit::Audit) {
+    // Знаменатель — стоимость каталога, то же число, что печатает `tasq tokens --profile full`.
+    // Числитель — насколько каталог стал бы дешевле без этих инструментов. Оба из одного замера,
+    // поэтому доля пересчитывается вручную и не расходится с `tokens`.
     println!(
-        "window {}: {} of {} tokens never used ({:.0}%)",
+        "window {}: the catalogue would be {} of {} tokens cheaper without them ({:.0}%)",
         audit.since,
         audit.unused_tokens,
         audit.total_tokens,
-        if audit.total_tokens == 0 {
-            0.0
-        } else {
-            100.0 * audit.unused_tokens as f64 / audit.total_tokens as f64
-        }
+        share_percent(audit)
     );
     if !audit.metrics_present {
         // Без счётчика «не вызывалось» означало бы «не вызывало на этой машине ни разу за всё
@@ -1466,6 +1465,14 @@ fn print_audit(audit: &audit::Audit) {
             );
         }
     }
+    if !audit.unused_tools.is_empty() {
+        // Два разных вопроса рядом, и без этой строки они читаются как один: цена в списке — сама
+        // схема, а доля в шапке — разница каталогов. Сумма столбца не равна числителю, и это не
+        // ошибка сложения.
+        println!(
+            "  (a token count is the schema alone; the share above is the catalogue difference)"
+        );
+    }
     if !audit.empty_fields.is_empty() {
         println!("\nfields empty in every project:");
         for field in &audit.empty_fields {
@@ -1482,6 +1489,16 @@ fn print_audit(audit: &audit::Audit) {
     println!(
         "\n«never used» is a question, not a verdict: a family may simply have no occasion yet."
     );
+}
+
+/// Доля непозванного в каталоге, в процентах. Отдельной функцией, потому что делить на ноль
+/// в форматной строке нельзя, а `total_tokens == 0` бывает на пустом каталоге.
+fn share_percent(audit: &audit::Audit) -> f64 {
+    if audit.total_tokens == 0 {
+        0.0
+    } else {
+        100.0 * audit.unused_tokens as f64 / audit.total_tokens as f64
+    }
 }
 
 fn print_json<T: serde::Serialize>(value: &T) {
