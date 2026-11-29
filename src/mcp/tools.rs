@@ -487,11 +487,19 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             } else {
                 None
             };
+            // Архивный узел обязан показывать архивных детей.
+            //
+            // Фильтр по умолчанию их скрывает, и после `archive --status done` целый эпик читался
+            // как «эпик без задач»: `children: []` при двенадцати закрытых задачах внутри. Это
+            // хуже отсутствия данных — отсутствие видно, а пустой список выглядит ответом.
+            // Обратное неверно: у живого узла архивный ребёнок остаётся скрытым, иначе архив
+            // протекал бы в обычную работу.
             let children = node::list(
                 &ctx.conn,
                 &project,
                 &node::Filter {
                     parent: Some(&node.dot_id),
+                    include_archived: node.archived_at.is_some(),
                     ..node::Filter::default()
                 },
             )?
