@@ -854,15 +854,10 @@ fn wrapped_height(lines: &[Line<'_>], width: usize) -> usize {
 /// случайность, а линия до края — как граница.
 fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'static>> {
     let width = usize::from(width).max(1);
-    // Первая строка начинается с отступа и автора; продолжения выравниваются по тексту, чтобы
-    // перенос не выглядел как смена автора.
+    // Отступ только у первой строки: там он отделяет комментарий от рамки. Продолжения идут с
+    // нуля, как и было до подчёркивания — выравнивание под текстом добавляло столбец пустоты в
+    // узкой панели и читалось как второй, лишний отступ.
     let head = format!("  {}: ", comment.author);
-    let indent = if head.chars().count() < width {
-        " ".repeat(head.chars().count())
-    } else {
-        // Автор длиннее панели: выравнивать не по чему, продолжения идут с обычным отступом.
-        "  ".to_string()
-    };
 
     let mut rows: Vec<String> = Vec::new();
     let mut current = head;
@@ -887,7 +882,7 @@ fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'
             if placed {
                 // Слово не влезло в заполненную строку: закрываем её и пробуем на новой.
                 rows.push(std::mem::take(&mut current));
-                current = indent.clone();
+                current = String::new();
                 placed = false;
                 continue;
             }
@@ -896,7 +891,7 @@ fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'
             let room = width.saturating_sub(used);
             if room == 0 {
                 rows.push(std::mem::take(&mut current));
-                current = indent.clone();
+                current = String::new();
                 continue;
             }
             let cut = rest
@@ -907,7 +902,7 @@ fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'
             let (head_part, tail) = rest.split_at(cut);
             current.push_str(head_part);
             rows.push(std::mem::take(&mut current));
-            current = indent.clone();
+            current = String::new();
             rest = tail;
         }
     }
@@ -1714,9 +1709,12 @@ mod tests {
         );
     }
 
-    /// Перенос комментария выравнивается по тексту, а не по имени автора.
+    /// Перенос комментария начинается с нуля: отступ только у первой строки.
+    ///
+    /// Выравнивание продолжений под текстом выглядело как второй отступ — в панели шириной
+    /// сорок колонок это десять столбцов пустоты на каждой перенесённой строке.
     #[test]
-    fn a_wrapped_comment_indents_under_its_text() {
+    fn a_wrapped_comment_starts_continuations_at_the_edge() {
         let comment = app::Comment {
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
@@ -1733,11 +1731,9 @@ mod tests {
             "первая строка без автора: {first:?}"
         );
         let second: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
-        let indent = second.chars().take_while(|c| *c == ' ').count();
-        assert_eq!(
-            indent,
-            "  hermes: ".chars().count(),
-            "продолжение выровнено не под текстом: {second:?}"
+        assert!(
+            !second.starts_with(' '),
+            "продолжение снова с отступом: {second:?}"
         );
     }
 
