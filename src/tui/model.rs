@@ -644,21 +644,54 @@ impl State {
         }
     }
 
-    /// Движение по строкам текущей колонки с ограничением по её длине.
+    /// Движение по строкам сквозь группы состояний.
+    ///
+    /// В виде «список» строки идут подряд: за последней строкой группы сразу начинается следующая
+    /// группа. Курсор, упирающийся в границу, заставлял бы жать `l` там, где взгляд уже читает
+    /// следующую группу, и в канбане то же движение вниз читается как переход к следующей
+    /// колонке. Пустые группы пропускаются: в них нечего выбрать, а `Enter` на пустой строке
+    /// открыл бы узел чужого столбца.
     fn step(&mut self, delta: isize) -> Outcome {
-        let len = self.rows_here();
-        if len == 0 {
-            self.row = 0;
+        if self.rows.is_empty() {
             return Outcome::Ignored;
         }
+        let len = self.rows_here();
         let next = self.row as isize + delta;
-        let clamped = next.clamp(0, len as isize - 1) as usize;
-        if clamped == self.row {
-            Outcome::Ignored
-        } else {
-            self.row = clamped;
-            Outcome::Redraw
+        if next >= 0 && (next as usize) < len {
+            self.row = next as usize;
+            return Outcome::Redraw;
         }
+        // Граница группы: ищем ближайшую непустую в ту же сторону.
+        match self.neighbour_column(delta) {
+            Some((column, row)) => {
+                self.column = column;
+                self.row = row;
+                Outcome::Redraw
+            }
+            None => {
+                // Край доски: курсор остаётся там, где был, но пустая строка не остаётся
+                // выбранной — иначе переход к следующей колонке открыл бы чужой узел.
+                if len == 0 {
+                    self.row = 0;
+                }
+                Outcome::Ignored
+            }
+        }
+    }
+
+    /// Ближайшая непустая колонка в сторону `delta` и строка, с которой в неё входят: сверху —
+    /// первая, снизу — последняя.
+    fn neighbour_column(&self, delta: isize) -> Option<(usize, usize)> {
+        let mut column = self.column as isize + delta;
+        while column >= 0 && (column as usize) < self.rows.len() {
+            let len = self.rows[column as usize];
+            if len > 0 {
+                let row = if delta > 0 { 0 } else { len - 1 };
+                return Some((column as usize, row));
+            }
+            column += delta;
+        }
+        None
     }
 
     /// Переход между колонками: курсор остаётся в пределах новой колонки.
@@ -830,7 +863,10 @@ mod tests {
         assert_eq!(state.focus, Focus::Board, "после выбора фокус не вернулся");
     }
 
-    /// Курсор не выходит за список ни вверх, ни вниз, и на пустой колонке не двигается.
+    /// Курсор не выходит за доску ни вверх, ни вниз, и на пустой колонке не двигается.
+    ///
+    /// Вниз с последней строки он уходит в следующую группу, но здесь следующая колонка пуста —
+    /// значит двигаться некуда, и это тоже проверяется.
     #[test]
     fn the_cursor_stays_inside_the_list() {
         let mut state = State::new(vec![3, 0]);
@@ -865,6 +901,72 @@ mod tests {
             "в пустой колонке двигаться некуда"
         );
         assert_eq!(state.row, 0);
+    }
+
+    /// Курсор идёт по строкам сквозь группы: за последней строкой — первая строка следующей.
+    ///
+    /// В виде «список» строки идут подряд, и остановка на границе группы заставляла бы жать `l`
+    /// там, где взгляд уже читает следующую группу.
+    #[test]
+    fn the_cursor_crosses_into_the_next_group() {
+        let mut state = State::new(vec![2, 2, 1]);
+        assert_eq!(state.apply(I::MoveDown), Outcome::Redraw);
+        assert_eq!((state.column, state.row), (0, 1));
+
+        assert_eq!(
+            state.apply(I::MoveDown),
+            Outcome::Redraw,
+            "за границей группы есть продолжение"
+        );
+        assert_eq!(
+            (state.column, state.row),
+            (1, 0),
+            "курсор не перешёл в следующую группу"
+        );
+        assert_eq!(state.apply(I::MoveDown), Outcome::Redraw);
+        assert_eq!((state.column, state.row), (1, 1));
+        assert_eq!(state.apply(I::MoveDown), Outcome::Redraw);
+        assert_eq!((state.column, state.row), (2, 0));
+
+        // Край доски: дальше строк нет, и курсор остаётся на месте.
+        assert_eq!(state.apply(I::MoveDown), Outcome::Ignored);
+        assert_eq!((state.column, state.row), (2, 0));
+
+        // Вверх — обратно, на последнюю строку предыдущей группы.
+        assert_eq!(state.apply(I::MoveUp), Outcome::Redraw);
+        assert_eq!(
+            (state.column, state.row),
+            (1, 1),
+            "вверх входит в предыдущую группу снизу"
+        );
+    }
+
+    /// Пустые группы пропускаются: курсор не встаёт на строку, которой нет.
+    ///
+    /// `Enter` на такой строке открыл бы узел соседнего столбца — ровно то, от чего защищает
+    /// `switching_columns_clamps_the_row`.
+    #[test]
+    fn the_cursor_skips_empty_groups() {
+        let mut state = State::new(vec![1, 0, 0, 2]);
+        assert_eq!(state.apply(I::MoveDown), Outcome::Redraw);
+        assert_eq!(
+            (state.column, state.row),
+            (3, 0),
+            "пустые группы не приняли курсор"
+        );
+        assert_eq!(state.apply(I::MoveDown), Outcome::Redraw);
+        assert_eq!((state.column, state.row), (3, 1));
+        assert_eq!(state.apply(I::MoveDown), Outcome::Ignored);
+
+        assert_eq!(state.apply(I::MoveUp), Outcome::Redraw);
+        assert_eq!((state.column, state.row), (3, 0));
+        assert_eq!(state.apply(I::MoveUp), Outcome::Redraw);
+        assert_eq!(
+            (state.column, state.row),
+            (0, 0),
+            "вверх пустые группы тоже пропускаются"
+        );
+        assert_eq!(state.apply(I::MoveUp), Outcome::Ignored);
     }
 
     /// Переход в узкую колонку подтягивает курсор: иначе `Enter` открыл бы узел чужого столбца.
