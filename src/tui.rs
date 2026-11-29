@@ -842,6 +842,100 @@ fn wrapped_height(lines: &[Line<'_>], width: usize) -> usize {
         .sum()
 }
 
+/// Комментарий, разложенный по визуальным строкам; последняя подчёркнута.
+///
+/// Зачем свой перенос, если виджет умеет `Wrap`. Подчеркнуть нужно именно последнюю строку, а
+/// до переноса неизвестно, какая она: у комментария в три слова последняя и первая совпадают, у
+/// комментария на двадцать слов — нет. Атрибут на весь блок подчёркивал бы каждую строку и
+/// граница превратилась бы в подчёркнутый абзац. Поэтому строки считаются здесь, а виджет
+/// получает уже готовые — и `Wrap` для них становится пустым действием.
+///
+/// Подчёркивание тянется до правого края, а не по длине текста: обрывок под словом читается как
+/// случайность, а линия до края — как граница.
+fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'static>> {
+    let width = usize::from(width).max(1);
+    // Первая строка начинается с отступа и автора; продолжения выравниваются по тексту, чтобы
+    // перенос не выглядел как смена автора.
+    let head = format!("  {}: ", comment.author);
+    let indent = if head.chars().count() < width {
+        " ".repeat(head.chars().count())
+    } else {
+        // Автор длиннее панели: выравнивать не по чему, продолжения идут с обычным отступом.
+        "  ".to_string()
+    };
+
+    let mut rows: Vec<String> = Vec::new();
+    let mut current = head;
+    let mut placed = false;
+    for word in comment.text.split_whitespace() {
+        let mut rest = word;
+        loop {
+            let used = current.chars().count();
+            let need = if placed {
+                1 + rest.chars().count()
+            } else {
+                rest.chars().count()
+            };
+            if used + need <= width {
+                if placed {
+                    current.push(' ');
+                }
+                current.push_str(rest);
+                placed = true;
+                break;
+            }
+            if placed {
+                // Слово не влезло в заполненную строку: закрываем её и пробуем на новой.
+                rows.push(std::mem::take(&mut current));
+                current = indent.clone();
+                placed = false;
+                continue;
+            }
+            // Строка пуста, а слово всё равно шире: режем по ширине. Иначе длинный адрес или
+            // слово без пробелов уехало бы за рамку и легло поверх соседней панели.
+            let room = width.saturating_sub(used);
+            if room == 0 {
+                rows.push(std::mem::take(&mut current));
+                current = indent.clone();
+                continue;
+            }
+            let cut = rest
+                .char_indices()
+                .nth(room)
+                .map(|(index, _)| index)
+                .unwrap_or(rest.len());
+            let (head_part, tail) = rest.split_at(cut);
+            current.push_str(head_part);
+            rows.push(std::mem::take(&mut current));
+            current = indent.clone();
+            rest = tail;
+        }
+    }
+    // Пустой текст и текст, кончившийся ровно по ширине: строка всё равно есть, иначе комментарий
+    // исчез бы молча, а «нет комментария» и «комментарий без слов» — разные вещи.
+    rows.push(current);
+
+    let last = rows.len().saturating_sub(1);
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, mut text)| {
+            if index == last {
+                // Подчёркивание тянется до правого края: обрывок под словом читается как
+                // случайность, а линия до края — как граница между комментариями.
+                let len = text.chars().count();
+                if len < width {
+                    text.extend(std::iter::repeat_n(' ', width - len));
+                }
+            }
+            let mut line = Line::from(text).style(style);
+            if index == last {
+                line = line.style(style.add_modifier(Modifier::UNDERLINED));
+            }
+            line
+        })
+        .collect()
+}
+
 /// Строк в одном абзаце: слова укладываются жадно, как это делает виджет.
 ///
 /// Слово длиннее ширины занимает несколько строк — иначе длинный адрес или слово без пробелов
@@ -945,6 +1039,9 @@ fn draw_sidebar(
 ) -> Hits {
     let mut hits = Hits::default();
     let theme = app.theme;
+    // Ширина нужна до раскладки комментариев: комментарий переносится вручную, чтобы подчеркнуть
+    // именно последнюю визуальную строку, а для этого нужна та же ширина, что у виджета.
+    let width = area.width.saturating_sub(2).max(1);
     let mut lines: Vec<Line<'_>> = Vec::new();
     let heading = |text: &'static str| Line::from(text).style(theme.header_style());
     lines.push(heading("контекст"));
@@ -959,18 +1056,23 @@ fn draw_sidebar(
     lines.push(Line::from(""));
     lines.push(heading("комментарии"));
     for comment in &app.comments {
-        lines.push(Line::from(format!("  {comment}")).style(theme.dim_style()));
+        // Комментарии разделяются подчёркиванием последней визуальной строки, а не пустой
+        // строкой или линией: в панели шириной около сорока колонок каждая граница стоила бы
+        // целой строки экрана, а подчёркивание — атрибут ячейки и места не занимает.
+        lines.extend(comment_lines(comment, width, theme.dim_style()));
     }
     // Панель узкая: заметка в три слова занимает три строки, а не одну. Поэтому предел
     // прокрутки — в строках после переноса, а не в записях: иначе колесо останавливалось бы на
     // середине последней заметки.
-    let width = area.width.saturating_sub(2).max(1);
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
     // Высота в строках считается ДО передачи строк в виджет: виджет их забирает, а мера нужна и
     // после. Своя мера, а не `Paragraph::line_count`: тот в ratatui 0.30 закрыт как нестабильный.
     let height = wrapped_height(&lines, usize::from(width));
+    // `trim: false`, а не `true`: подчёркивание последней строки комментария тянется до правого
+    // края пробелами, а `trim: true` эти пробелы выбрасывает — линия обрывалась бы под словом.
+    // Заодно сохраняется отступ продолжений: он тоже начинается с пробелов.
     let paragraph = Paragraph::new(lines)
-        .wrap(ratatui::widgets::Wrap { trim: true })
+        .wrap(ratatui::widgets::Wrap { trim: false })
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -1534,6 +1636,124 @@ mod tests {
         assert!(text.contains("hermes"), "держатель не показан: {text}");
         assert!(text.contains("открыто 1"), "счётчики не показаны: {text}");
         assert!(text.contains("доска"), "заголовок таблицы потерян: {text}");
+    }
+
+    /// Комментарии разделяются подчёркиванием последней строки, и только её.
+    ///
+    /// Проверяется буфером, потому что «видно границу» — утверждение о ячейках, а не о строках
+    /// данных: подчёркивание, поставленное на весь блок, выглядело бы как подчёркнутый абзац и
+    /// утверждение «граница видна» проходило бы, хотя границы нет.
+    #[test]
+    fn comments_underline_only_their_last_line() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        // Два комментария ОДНОГО автора: именно этот случай сейчас невидим — без границы два
+        // сообщения подряд читаются как одно.
+        app.comments = vec![
+            app::Comment {
+                author: "hermes".to_string(),
+                text: "первый комментарий, длинный настолько, что переносится".to_string(),
+            },
+            app::Comment {
+                author: "hermes".to_string(),
+                text: "второй".to_string(),
+            },
+        ];
+
+        let area = ratatui::layout::Rect::new(0, 0, 40, 20);
+        let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_sidebar(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+
+        // Подчёркнутые строки — по одной на комментарий.
+        let underlined_rows: Vec<usize> = (0..20)
+            .filter(|y| {
+                (0..40).any(|x| {
+                    buffer
+                        .cell((x, *y as u16))
+                        .is_some_and(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+                })
+            })
+            .collect();
+        assert_eq!(
+            underlined_rows.len(),
+            2,
+            "подчёркнутых строк {underlined_rows:?}, ожидалось две (по одной на комментарий)"
+        );
+
+        // Подчёркивание идёт до правого края панели, а не обрывается под словом.
+        let last = *underlined_rows.last().expect("строка");
+        for x in 1..39 {
+            let cell = buffer.cell((x, last as u16)).expect("ячейка");
+            assert!(
+                cell.modifier.contains(Modifier::UNDERLINED),
+                "подчёркивание оборвалось на колонке {x}: строка не доходит до края"
+            );
+        }
+
+        // Текст обоих комментариев на месте и не слипся.
+        let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("первый комментарий"), "{text}");
+        assert!(text.contains("второй"), "{text}");
+        assert_eq!(
+            text.matches("hermes:").count(),
+            2,
+            "автор напечатан не дважды — комментарии слились: {text}"
+        );
+    }
+
+    /// Перенос комментария выравнивается по тексту, а не по имени автора.
+    #[test]
+    fn a_wrapped_comment_indents_under_its_text() {
+        let comment = app::Comment {
+            author: "hermes".to_string(),
+            text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
+        };
+        let lines = comment_lines(&comment, 30, Style::default());
+        assert!(
+            lines.len() > 1,
+            "комментарий не перенёсся: {} строк",
+            lines.len()
+        );
+        let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            first.starts_with("  hermes: "),
+            "первая строка без автора: {first:?}"
+        );
+        let second: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        let indent = second.chars().take_while(|c| *c == ' ').count();
+        assert_eq!(
+            indent,
+            "  hermes: ".chars().count(),
+            "продолжение выровнено не под текстом: {second:?}"
+        );
+    }
+
+    /// Пустой комментарий всё равно даёт строку: иначе он исчез бы молча.
+    #[test]
+    fn an_empty_comment_still_takes_one_underlined_line() {
+        let comment = app::Comment {
+            author: "hermes".to_string(),
+            text: String::new(),
+        };
+        let lines = comment_lines(&comment, 30, Style::default());
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].style.add_modifier.contains(Modifier::UNDERLINED),
+            "единственная строка пустого комментария не подчёркнута"
+        );
     }
 
     /// Пустая доска рисуется без строк и без паники: `TestBackend` 1×1 — самый узкий случай.

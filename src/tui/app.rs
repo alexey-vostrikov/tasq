@@ -35,7 +35,17 @@ pub enum Level {
     Error,
 }
 
-#[derive(Debug, Clone)]
+/// Комментарий узла для боковой панели: автор и текст отдельно.
+///
+/// Не одна строка «автор: текст»: панель узкая, и комментарий почти всегда переносится. Чтобы
+/// продолжения стояли под текстом, а не под именем автора (иначе перенос читается как смена
+/// автора), рисованию нужны обе части по отдельности — склейка уже не даёт их разделить.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+}
+
 pub struct App {
     /// Доска в том виде, в каком её отдал `overview::board`.
     pub board: overview::Board,
@@ -83,7 +93,7 @@ pub struct App {
     /// Боковая панель: цепочка контекста, заметки и комментарии выбранного узла.
     pub context: Vec<String>,
     pub notes: Vec<String>,
-    pub comments: Vec<String>,
+    pub comments: Vec<Comment>,
     /// Вид узла по адресу: от него зависит, какие статусы матрица разрешает (эпик не бывает
     /// `todo`, задача не бывает `planned`). Читается вместе с доской одним запросом.
     pub kinds: HashMap<String, crate::status::Kind>,
@@ -380,11 +390,10 @@ impl App {
         }
         if let Ok(comments) = crate::comment::list(conn, project, &reference, false) {
             for comment in comments.into_iter().rev().take(5) {
-                self.comments.push(format!(
-                    "{}: {}",
-                    comment.author.as_deref().unwrap_or("-"),
-                    comment.content
-                ));
+                self.comments.push(Comment {
+                    author: comment.author.unwrap_or_else(|| "-".to_string()),
+                    text: comment.content,
+                });
             }
         }
         Ok(())
@@ -2294,7 +2303,7 @@ mod tests {
             app.comments
         );
         assert!(
-            app.comments[0].contains("первый комментарий"),
+            app.comments[0].text.contains("первый комментарий"),
             "в панели не тот текст: {:?}",
             app.comments
         );
