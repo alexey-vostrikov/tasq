@@ -210,3 +210,42 @@ fn tasq_renew_over_mcp_refuses_a_foreign_project() {
     assert!(text.contains("PROJECT_MISMATCH"), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Резерв, снятие и закрытие тоже не спрашивают проект: у них на входе токен.
+///
+/// Проверяются все три команды, потому что болезнь была одна: `reserve`, `unreserve` и `release`
+/// открывали проект из сессии, хотя `attempt → node → project` его уже содержит. Резерв был самым
+/// опасным из трёх: он именуется путём относительно корня проекта, и неверно названный проект
+/// привязал бы резерв к чужому дереву.
+#[test]
+fn reservations_and_release_take_the_project_from_the_lease() {
+    let dir = two_projects("reserve");
+    let lease = claim(&dir, "AAA");
+    let token = lease["token"].as_str().expect("token");
+
+    // Резерв без проекта: путь относительный, поэтому заодно проверяется, что корень взят
+    // из аренды, а не из текущего каталога вызывающего. «.» не годится — пустой путь резервом не бывает.
+    let (code, stdout, stderr) = run(&dir, &["--json", "reserve", token, "--path", "src/api"]);
+    assert_eq!(code, 0, "резерв без проекта: {stdout}{stderr}");
+    let held: Value = serde_json::from_str(&stdout).expect("reserve json");
+    assert!(!held.as_array().expect("held list").is_empty(), "{held}");
+
+    // Снятие — тем же путём, тоже без проекта.
+    let (code, stdout, stderr) = run(&dir, &["--json", "unreserve", token, "--path", "src/api"]);
+    assert_eq!(code, 0, "снятие без проекта: {stdout}{stderr}");
+
+    // Чужой проект — отказ, и он не должен ничего снять или закрыть.
+    let (code, stdout, stderr) = run(
+        &dir,
+        &["--project", "BBB", "reserve", token, "--path", "src/api"],
+    );
+    assert_ne!(code, 0, "{stdout}");
+    assert!(
+        format!("{stdout}{stderr}").contains("PROJECT_MISMATCH"),
+        "{stdout}{stderr}"
+    );
+
+    // Закрытие без проекта: статус возвращается к тому, что был до аренды.
+    let (code, stdout, stderr) = run(&dir, &["--json", "release", token]);
+    assert_eq!(code, 0, "закрытие без проекта: {stdout}{stderr}");
+}

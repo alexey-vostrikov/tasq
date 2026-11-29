@@ -53,7 +53,10 @@ CREATE TABLE IF NOT EXISTS calls (
   operation   TEXT NOT NULL,
   duration_ms INTEGER NOT NULL,
   outcome     TEXT NOT NULL,
-  retries     INTEGER NOT NULL DEFAULT 0
+  retries     INTEGER NOT NULL DEFAULT 0,
+  -- 1 — команда интерактивная: её длительность означает время, которое человек провёл за
+  -- экраном, а не работу трекера. Сумма и перцентили такие записи не учитывают.
+  interactive INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_calls_at ON calls(at);
 CREATE INDEX IF NOT EXISTS idx_calls_operation ON calls(operation, at);
@@ -66,7 +69,22 @@ CREATE INDEX IF NOT EXISTS idx_calls_operation ON calls(operation, at);
 /// инструментом на другой машине.
 pub const KEEP_DAYS: i64 = 30;
 
+/// Команды, длительность которых измеряет человек, а не трекер.
+///
+/// Список, а не флаг у каждой команды: интерактивность — свойство трёх команд, и объявление в
+/// одном месте отвечает на вопрос «почему эта запись не в сумме» без чтения обработчиков. Ошибка
+/// здесь видна сразу: `tasq stat` покажет запуски отдельной строкой без миллисекунд.
+pub const INTERACTIVE: &[&str] = &["tui", "serve", "mcp"];
+
+/// Интерактивна ли команда.
+pub fn is_interactive(operation: &str) -> bool {
+    INTERACTIVE.contains(&operation)
+}
+
 /// Записать один вызов. Ошибки глушатся: метрика не важнее работы.
+///
+/// Признак интерактивности выводится из имени операции, а не передаётся вызывающим: иначе
+/// четвёртый вызывающий забудет его, и в сумму снова попадут часы, проведённые за экраном.
 pub fn record(db_path: &Path, operation: &str, elapsed: Duration, outcome: &str, retries: u32) {
     let _ = record_checked(db_path, operation, elapsed, outcome, retries);
 }
@@ -84,14 +102,15 @@ fn record_checked(
     }
     let conn = open(&path(db_path))?;
     conn.execute(
-        "INSERT INTO calls (at, operation, duration_ms, outcome, retries)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO calls (at, operation, duration_ms, outcome, retries, interactive)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             crate::db::now_iso(),
             operation,
             elapsed.as_millis() as i64,
             outcome,
-            retries as i64
+            retries as i64,
+            i64::from(is_interactive(operation))
         ],
     )?;
     Ok(())
@@ -107,6 +126,24 @@ fn open(file: &Path) -> Result<Connection> {
         crate::db::DEFAULT_BUSY_MS
     ))?;
     conn.execute_batch(SCHEMA)?;
+    // Схема метрик не версионируется: она вспомогательная и должна пережить любой выпуск.
+    // Колонка добавляется с дефолтом, поэтому старые строки (все неинтерактивные) остаются
+    // верными без переписывания, а ошибка «колонка уже есть» ожидаема и глушится.
+    let _ = conn.execute(
+        "ALTER TABLE calls ADD COLUMN interactive INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    // Уже накопленные строки интерактивных команд тоже помечаются: без этого «16 часов» остались
+    // бы в отчёте навсегда, а новые записи считались бы правильно — то есть ошибка чинилась бы
+    // только для будущего, что читается как «врут старые данные, зато новые верные».
+    // Запрос идёт по индексу `idx_calls_operation` и обновляет только неразмеченные строки.
+    if let Ok(mut stmt) =
+        conn.prepare("UPDATE calls SET interactive = 1 WHERE operation = ?1 AND interactive = 0")
+    {
+        for operation in INTERACTIVE {
+            let _ = stmt.execute(rusqlite::params![operation]);
+        }
+    }
     Ok(conn)
 }
 
@@ -183,8 +220,14 @@ pub struct Report {
     pub calls: i64,
     pub failures: i64,
     pub retries: i64,
-    /// Длительность всех вызовов вместе: «сколько времени ушло на трекер».
+    /// Длительность всех неинтерактивных вызовов вместе: «сколько времени ушло на трекер».
+    ///
+    /// Без `tui`, `serve` и `mcp`: у них длительность — время, проведённое человеком за экраном.
+    /// Прежде они попадали в сумму, и `tasq stat` показывал «16 часов» на базе, где трекер
+    /// работал секунды.
     pub total_ms: i64,
+    /// Сколько раз запускали интерактивные команды за окно. Отдельным числом, без миллисекунд.
+    pub interactive_runs: i64,
     pub by_outcome: Vec<OutcomeCount>,
     pub by_operation: Vec<OperationRow>,
     /// Аренды и журнал; `None` — базы нет (команда до `init`).
@@ -310,6 +353,7 @@ pub fn report(db_path: &Path, since: &str, prune: bool) -> Result<Report> {
         failures: 0,
         retries: 0,
         total_ms: 0,
+        interactive_runs: 0,
         by_outcome: Vec::new(),
         by_operation: Vec::new(),
         leases: lease_figures(db_path, since),
@@ -328,13 +372,24 @@ pub fn report(db_path: &Path, since: &str, prune: bool) -> Result<Report> {
     }
 
     let window = "at >= ?1";
-    report.calls = conn.query_row(
-        &format!("SELECT COUNT(*) FROM calls WHERE {window}"),
+    report.interactive_runs = conn.query_row(
+        &format!("SELECT COUNT(*) FROM calls WHERE {window} AND interactive = 1"),
         rusqlite::params![since],
         |row| row.get(0),
     )?;
+    // `calls` считает только неинтерактивные: иначе «560 вызовов» смешивает обращения и запуски
+    // программы, а доля отказов делится на всё подряд.
+    report.calls = conn.query_row(
+        &format!("SELECT COUNT(*) FROM calls WHERE {window} AND interactive = 0"),
+        rusqlite::params![since],
+        |row| row.get(0),
+    )?;
+    // Сумма — только по неинтерактивным вызовам: время, которое человек провёл в TUI, — это его
+    // время, а не работа трекера, и складывать их в одно число значит отвечать не на тот вопрос.
     report.total_ms = conn.query_row(
-        &format!("SELECT COALESCE(SUM(duration_ms), 0) FROM calls WHERE {window}"),
+        &format!(
+            "SELECT COALESCE(SUM(duration_ms), 0) FROM calls WHERE {window} AND interactive = 0"
+        ),
         rusqlite::params![since],
         |row| row.get(0),
     )?;
@@ -344,7 +399,9 @@ pub fn report(db_path: &Path, since: &str, prune: bool) -> Result<Report> {
         |row| row.get(0),
     )?;
     report.failures = conn.query_row(
-        &format!("SELECT COUNT(*) FROM calls WHERE {window} AND outcome <> 'ok'"),
+        &format!(
+            "SELECT COUNT(*) FROM calls WHERE {window} AND interactive = 0 AND outcome <> 'ok'"
+        ),
         rusqlite::params![since],
         |row| row.get(0),
     )?;
@@ -373,7 +430,11 @@ pub fn report(db_path: &Path, since: &str, prune: bool) -> Result<Report> {
 /// числа и посчитать их в Rust — там формула видна и проверяема тестом.
 fn per_operation(conn: &Connection, since: &str) -> Result<Vec<OperationRow>> {
     let mut names: Vec<String> = conn
-        .prepare("SELECT DISTINCT operation FROM calls WHERE at >= ?1 ORDER BY 1")?
+        // Интерактивные операции в таблицу не входят: их «длительность» — время за экраном, и
+        // рядом с миллисекундами вызовов она читается как «трекер тормозил полдня».
+        .prepare(
+            "SELECT DISTINCT operation FROM calls WHERE at >= ?1 AND interactive = 0 ORDER BY 1",
+        )?
         .query_map(rusqlite::params![since], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     names.sort();
@@ -436,6 +497,46 @@ mod tests {
         // Двадцать значений: p95 — девятнадцатое, а не двадцатое и не интерполяция.
         let twenty: Vec<i64> = (1..=20).collect();
         assert_eq!(percentile(&twenty, 95.0), 19);
+    }
+
+    /// Час, проведённый в TUI, не попадает в сумму длительностей вызовов.
+    ///
+    /// Живой случай: `tasq stat` печатал «58 674 231 мс всего» (16 часов) на базе, где трекер
+    /// работал секунды, — потому что две сессии TUI держали открытыми полдня, а `record` писал
+    /// время от старта процесса. Сумма отвечает на вопрос «сколько времени ушло на трекер», и
+    /// ответ «столько, сколько вы сидели за экраном» — не тот.
+    #[test]
+    fn a_hours_long_tui_session_does_not_inflate_the_total() {
+        let dir = std::env::temp_dir().join(format!(
+            "tasq-metrics-interactive-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let db = dir.join("tasq.db");
+        // `record` пишет только рядом с существующей базой; файл нужен как признак «база есть».
+        std::fs::write(&db, b"").expect("база-заглушка");
+
+        record(&db, "tui", Duration::from_secs(53_189), "ok", 0);
+        record(&db, "show", Duration::from_millis(12), "ok", 0);
+        record(&db, "show", Duration::from_millis(30), "ok", 0);
+
+        let report = report(&db, "1970-01-01T00:00:00.000Z", false).expect("отчёт");
+        assert_eq!(
+            report.total_ms, 42,
+            "в сумму попал TUI: {} мс",
+            report.total_ms
+        );
+        assert_eq!(report.calls, 2, "вызовов трекера — два");
+        assert_eq!(report.interactive_runs, 1, "запуск TUI виден отдельно");
+        assert!(
+            report.by_operation.iter().all(|row| row.operation != "tui"),
+            "TUI не должен стоять в таблице операций рядом с вызовами"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Доля истечений считается от закрытых аренд, а не от взятых.

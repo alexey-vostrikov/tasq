@@ -1823,6 +1823,14 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     metrics::KEEP_DAYS
                 );
             }
+            if report.interactive_runs > 0 {
+                // Отдельной строкой и без миллисекунд: это число запусков программы, а не вызовов
+                // трекера, и складывать его с ними нельзя.
+                println!(
+                    "interactive: {} run(s), duration not measured (time spent at the screen)",
+                    report.interactive_runs
+                );
+            }
             if !report.by_outcome.is_empty() {
                 println!("\noutcomes:");
                 for row in &report.by_outcome {
@@ -2727,7 +2735,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             logical,
             shared,
         } => {
-            let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
+            let (mut conn, project) =
+                open_by_token(cli.db.as_deref(), cli.project.as_deref(), token)?;
             let resources = collect_resources(path, glob, logical, *shared);
             let held = lease::reserve(&mut conn, &project, token, &resources)?;
             if cli.json {
@@ -2744,7 +2753,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             glob,
             logical,
         } => {
-            let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
+            let (mut conn, project) =
+                open_by_token(cli.db.as_deref(), cli.project.as_deref(), token)?;
             let resources = collect_resources(path, glob, logical, false);
             let requested = if resources.is_empty() {
                 None
@@ -2778,7 +2788,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             checkpoint,
             force,
         } => {
-            let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
+            let (mut conn, project) =
+                open_by_token(cli.db.as_deref(), cli.project.as_deref(), token)?;
             let outcome = lease::Outcome::parse(outcome).ok_or_else(|| Error::InvalidValue {
                 field: "outcome".to_string(),
                 value: outcome.clone(),

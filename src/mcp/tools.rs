@@ -754,7 +754,8 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             Ok(text(&renewed))
         }
         "tasq_release" => {
-            let project = ctx.project(args)?;
+            let token = req_str(args, "token")?;
+            let project = ctx.project_of_lease(args, token)?;
             let outcome = match arg_str(args, "outcome").unwrap_or("released") {
                 "released" => lease::Outcome::Released,
                 "failed" => lease::Outcome::Failed,
@@ -769,7 +770,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             let released = lease::release(
                 &mut ctx.conn,
                 &project,
-                req_str(args, "token")?,
+                token,
                 outcome,
                 arg_str(args, "checkpoint"),
                 arg_bool(args, "force"),
@@ -779,8 +780,8 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
 
         // ------------------------------------------------ ресурсы
         "tasq_reserve" => {
-            let project = ctx.project(args)?;
             let token = req_str(args, "token")?;
+            let project = ctx.project_of_lease(args, token)?;
             // `remove` — список ресурсов. Присланное `true` раньше молча игнорировалось,
             // и вызов «снять резерв» на деле добавлял его: ошибка в типе не должна
             // превращаться в противоположное действие.

@@ -1326,7 +1326,7 @@
           "type": "string"
         },
         "project": {
-          "description": "Project key; default: session",
+          "description": "Lease project; optional, must match the lease if given",
           "type": "string"
         },
         "token": {
@@ -1384,7 +1384,7 @@
     "inputSchema": {
       "properties": {
         "project": {
-          "description": "Project key; default: session",
+          "description": "Lease project; optional, must match the lease if given",
           "type": "string"
         },
         "remove": {
