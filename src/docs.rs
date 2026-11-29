@@ -379,6 +379,65 @@ pub fn check_facts(
         drift.push("строка «каталог `tools/list` | N инструментов» не найдена".to_string());
     }
 
+    // «Трекер написан и работает: 0.11.0, схема v13» — версия и схема в README отставали на два
+    // выпуска, потому что сверялись только числа профилей. Число тестов из той же строки убрано:
+    // его нельзя проверить, не прогнав `make all`, а непроверяемое число в прозе — третья копия
+    // факта, которая молча стареет.
+    let mut version_seen = false;
+    for (path, text) in &texts {
+        for (index, line) in text.lines().enumerate() {
+            let Some(after) = line.split("работает: ").nth(1) else {
+                continue;
+            };
+            let Some((version, tail)) = after.split_once(',') else {
+                continue;
+            };
+            let Some(schema) = tail.split("схема v").nth(1) else {
+                continue;
+            };
+            let Some(schema) = schema
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|part| !part.is_empty())
+            else {
+                drift.push(format!(
+                    "{}:{}: номер схемы не разобрать",
+                    path.display(),
+                    index + 1
+                ));
+                continue;
+            };
+            version_seen = true;
+            let version = version.trim();
+            if version != crate::VERSION {
+                drift.push(format!(
+                    "{}:{}: в тексте версия {version}, у бинаря {}",
+                    path.display(),
+                    index + 1,
+                    crate::VERSION
+                ));
+            }
+            match schema.parse::<i64>() {
+                Ok(documented) if documented != crate::db::SUPPORTED_SCHEMA_VERSION => {
+                    drift.push(format!(
+                        "{}:{}: в тексте схема v{documented}, поддерживается v{}",
+                        path.display(),
+                        index + 1,
+                        crate::db::SUPPORTED_SCHEMA_VERSION
+                    ));
+                }
+                Ok(_) => {}
+                Err(_) => drift.push(format!(
+                    "{}:{}: номер схемы не разобрать",
+                    path.display(),
+                    index + 1
+                )),
+            }
+        }
+    }
+    if !version_seen {
+        drift.push("строка «работает: X.Y.Z, схема vN» не найдена".to_string());
+    }
+
     // «профили: full 5785 / agent 3884 / read-only 1926 / migration 603 токенов»
     let mut tokens_seen = false;
     for (path, text) in &texts {

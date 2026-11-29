@@ -318,10 +318,15 @@ fn readme_numbers_are_checked_against_the_binary() {
             format!("| `{name}` | {count} | ≤ 1 | {tokens} |\n")
         })
         .collect();
+    // Строка версии входит в образец: гейт требует её как обязательную, потому что без неё
+    // README молча отстаёт от выпуска — именно это и случилось на 0.10.1 → 0.11.0.
     let honest = format!(
-        "| `docs/mcp-tools.md` | каталог `tools/list` | {tools} инструмента, ... |\n\
+        "Трекер написан и работает: {}, схема v{}.\n\
+         | `docs/mcp-tools.md` | каталог `tools/list` | {tools} инструмента, ... |\n\
          | M8 | готово | профили: {profile_line} токенов, все в бюджете |\n\
-         | профиль | инструментов | бюджет | факт |\n{table}"
+         | профиль | инструментов | бюджет | факт |\n{table}",
+        tasq::VERSION,
+        tasq::db::SUPPORTED_SCHEMA_VERSION
     );
     let path = dir.join("README.md");
     fs::write(&path, &honest).expect("write");
@@ -335,7 +340,9 @@ fn readme_numbers_are_checked_against_the_binary() {
     fs::write(&path, &stale).expect("write");
     let drift = docs::check_facts(std::slice::from_ref(&path), tools, &profiles, &sizes);
     assert_eq!(drift.len(), 1, "{drift:?}");
-    assert!(drift[0].contains("README.md:1"), "{drift:?}");
+    // Файл и строка в сообщении: без строки непонятно, какую из нескольких цифр чинить.
+    // Номер не фиксируется — образец растёт, и жёсткий `:1` ломался бы на каждой новой строке.
+    assert!(drift[0].contains("README.md:"), "{drift:?}");
     assert!(drift[0].contains("43"), "{drift:?}");
     assert!(drift[0].contains(&tools.to_string()), "{drift:?}");
 
