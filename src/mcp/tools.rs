@@ -781,6 +781,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                 token,
                 outcome,
                 arg_str(args, "checkpoint"),
+                arg_str(args, "comment"),
                 arg_bool(args, "force"),
             )?;
             Ok(text(&released))

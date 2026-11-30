@@ -1313,6 +1313,10 @@
           "description": "Note for the next holder",
           "type": "string"
         },
+        "comment": {
+          "description": "Result of the work, written to the comment journal as the holder",
+          "type": "string"
+        },
         "force": {
           "description": "Finish despite open children",
           "type": "boolean"

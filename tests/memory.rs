@@ -517,6 +517,7 @@ fn time_report_counts_attempt_durations() {
         &token,
         lease::Outcome::Released,
         None,
+        None,
         false,
     )
     .expect("release");

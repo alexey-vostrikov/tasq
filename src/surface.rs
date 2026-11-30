@@ -1546,6 +1546,15 @@ pub const OPERATIONS: &[Operation] = &[
         summary: "Close a lease: released, failed or completed",
         args: &[
             Arg {
+                name: "comment",
+                kind: Kind::Str,
+                required: false,
+                // Итог пишется тем же вызовом, что и закрытие: отдельный `comment_add` после
+                // закрытия забывается, и итога нет нигде, а узел уже закрыт.
+                description: "Result of the work, written to the comment journal as the holder",
+                cli: CliName::Same,
+            },
+            Arg {
                 name: "checkpoint",
                 kind: Kind::Str,
                 required: false,

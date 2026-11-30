@@ -280,6 +280,7 @@ fn a_lease_shows_up_immediately() {
         &held.token,
         lease::Outcome::Released,
         None,
+        None,
         false,
     )
     .expect("release");

@@ -100,6 +100,7 @@ fn fixture(tag: &str) -> (Connection, Project, PathBuf) {
         &held.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("complete");

@@ -68,7 +68,16 @@ fn close(conn: &mut Connection, project: &Project, reference: &str) {
         },
     )
     .expect("claim");
-    lease::release(conn, project, &lease.token, Outcome::Completed, None, true).expect("complete");
+    lease::release(
+        conn,
+        project,
+        &lease.token,
+        Outcome::Completed,
+        None,
+        None,
+        true,
+    )
+    .expect("complete");
 }
 
 /// Фикстура: закрытый эпик с закрытым и открытым ребёнком, отдельная закрытая задача и открытая.

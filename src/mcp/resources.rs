@@ -37,8 +37,10 @@ pub struct Resource {
 pub const RESOURCES: &[Resource] = &[Resource {
     uri: "tasq://skill/workflow",
     name: "workflow",
-    title: "Как работать с этим трекером",
-    description: "Процедура для агента: взять аренду, работать, закрыть, записать след",
+    // Заголовок и описание видны в `resources/list`, то есть тоже на проводе: клиент выбирает
+    // ресурс по ним, и русская строка сужала бы круг тех, кто им воспользуется.
+    title: "How to work with this tracker",
+    description: "The agent procedure: take a lease, work, close, leave a trace",
     mime: "text/markdown",
     body: include_str!("../../skills/workflow.md"),
 }];

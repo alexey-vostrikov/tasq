@@ -93,6 +93,7 @@ fn complete(conn: &mut Connection, project: &Project, reference: &str) {
         &lease.token,
         tasq::lease::Outcome::Completed,
         None,
+        None,
         true,
     )
     .expect("complete");

@@ -254,6 +254,7 @@ fn snapshots_survive_the_round_trip() {
         &held.token,
         lease::Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("release");

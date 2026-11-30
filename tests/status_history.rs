@@ -160,6 +160,7 @@ fn claim_and_completion_are_recorded_with_their_own_causes() {
         &held.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("release");
@@ -190,6 +191,7 @@ fn a_voluntary_release_is_not_a_completion() {
         &project,
         &held.token,
         Outcome::Released,
+        None,
         None,
         false,
     )
@@ -429,6 +431,7 @@ fn the_import_path_keeps_the_shape_and_cause_of_every_row() {
         &lease.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("release");
@@ -508,6 +511,7 @@ fn every_node_with_history_starts_with_creation() {
         &project,
         &lease.token,
         Outcome::Completed,
+        None,
         None,
         false,
     )

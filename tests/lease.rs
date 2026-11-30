@@ -125,6 +125,7 @@ fn closed_nodes_cannot_be_claimed() {
         &lease.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("complete");
@@ -243,6 +244,7 @@ fn release_outcomes_drive_the_node_status() {
         &lease.token,
         Outcome::Failed,
         Some("boom"),
+        None,
         false,
     )
     .expect("fail");
@@ -269,6 +271,7 @@ fn release_outcomes_drive_the_node_status() {
         &lease.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("complete");
@@ -281,6 +284,7 @@ fn release_outcomes_drive_the_node_status() {
         &project,
         &lease.token,
         Outcome::Completed,
+        None,
         None,
         false,
     )
@@ -320,6 +324,7 @@ fn completing_with_open_children_stores_done_and_reads_incomplete() {
         &project,
         &lease.token,
         Outcome::Completed,
+        None,
         None,
         false,
     )
@@ -474,6 +479,7 @@ fn checkpoint_limit_is_enforced() {
         &lease.token,
         Outcome::Failed,
         Some(&big),
+        None,
         false,
     )
     .unwrap_err();

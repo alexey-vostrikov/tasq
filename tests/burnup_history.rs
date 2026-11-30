@@ -119,6 +119,7 @@ fn a_completed_node_counts_as_done() {
         &held.token,
         Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("complete");

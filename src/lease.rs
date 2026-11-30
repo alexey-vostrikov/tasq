@@ -615,9 +615,18 @@ pub fn release(
     token: &str,
     outcome: Outcome,
     checkpoint: Option<&str>,
+    comment: Option<&str>,
     force: bool,
 ) -> Result<node::Node> {
     validate_checkpoint(checkpoint)?;
+    // Пустой текст — не комментарий: `comment::add` отказывает на нём, и здесь то же самое, а не
+    // строка из пробелов в журнале. Проверка до записи, вместе с остальными.
+    if comment.is_some_and(|text| text.trim().is_empty()) {
+        return Err(Error::InvalidValue {
+            field: "comment".to_string(),
+            value: "empty".to_string(),
+        });
+    }
     let now_text = now_iso();
     let attempt = load_attempt(conn, token)?;
     if attempt.ended_at.is_some() {
@@ -697,6 +706,30 @@ pub fn release(
         },
         attempt.holder.as_str(),
     )?;
+    // Итог работы — в журнал комментариев, той же транзакцией: закрыли и не написали итог —
+    // значит его нет нигде, а узел уже закрыт и переоткрыть его нечем. Автор — держатель аренды,
+    // время — то же, что у `ended_at`: два времени одного события разошлись бы на глаз.
+    if let Some(text) = comment {
+        tx.execute(
+            "INSERT INTO comments (node_id, author, content, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![node.id, attempt.holder, text, now_text],
+        )?;
+        activity::log(
+            &tx,
+            &Entry {
+                project_id: project.id,
+                node_id: Some(node.id),
+                entity_type: "comment",
+                entity_id: tx.last_insert_rowid(),
+                action: "create",
+                field_name: None,
+                old_value: None,
+                new_value: None,
+                summary: Some(node.dot_id.as_str()),
+                actor: attempt.holder.as_str(),
+            },
+        )?;
+    }
     activity::log(
         &tx,
         &Entry {

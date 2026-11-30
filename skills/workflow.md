@@ -1,94 +1,115 @@
-# Как работать с этим трекером
+# Working with this tracker
 
-Процедура для агента, подключённого к `tasq` по MCP. Читается один раз в начале работы;
-отдельные шаги повторяются по ходу.
+The procedure for an agent connected to `tasq` over MCP. Read once at the start of a session; single
+steps are revisited as the work goes.
 
-## Взять работу
-
-```
-tasq_next                     # что брать: свой проект, открытое, без живых блокеров и аренд
-tasq_claim {ref}              # аренда на час, узел сразу становится in_progress
-```
-
-`tasq_claim` возвращает `token`. Пока аренда жива, узел не возьмёт никто другой; умершая сессия
-отпускает его через час сама.
-
-**`status: in_progress` без аренды отбивается** кодом `LEASE_REQUIRED`. Задачу нельзя просто
-объявить в работе — сначала захват. И обратное: после захвата `in_progress` уже стоит, повторно
-ставить его не нужно.
-
-## Работать
-
-Долгую работу (`make all` в контейнере идёт восемь минут, прогонов бывает три) продлевать
-`tasq_renew {token}` до того, как срок вышел. Продление после истечения невозможно — аренды уже
-нет.
-
-Ресурсы, которые нельзя делить (файл, каталог, порт), брать вместе с арендой:
-`tasq_claim {ref, reserve: ["src/api"]}`. Занятый ресурс называет держателя.
-
-## Закрыть
+## Take work
 
 ```
-tasq_release {token, outcome: "completed"}   # закрывает узел и снимает аренду — один вызов
+tasq_next                     # what to pick: your project, open, no live blockers or leases
+tasq_claim {ref}              # a one-hour lease; the node becomes in_progress at once
 ```
 
-Исход обязателен: `completed` — работа сделана, `failed` — не вышло, `released` — не закрывать, а
-вернуть тому, кто возьмёт следом (по умолчанию именно `released`).
+`tasq_claim` returns a `token`. While the lease is live nobody else can take the node; a dead session
+releases it by itself after the hour.
 
-**`release` без исхода откатывает узел в статус, который был до захвата, и обнуляет прогресс.** Отсюда
-прежний совет «закрывать через `node_update`, а `release` не звать» — он лечил следствие. С
-`outcome: "completed"` тот же вызов и закрывает, и снимает аренду; `node_update` для статуса не
-нужен ни в начале, ни в конце.
+**`status: in_progress` without a lease is refused** with `LEASE_REQUIRED`. The work cannot simply be
+declared in progress — it is claimed first. The converse also holds: after a claim the node is already
+`in_progress`, so there is no need to set it again.
 
-Если узел уже закрыт, а аренда висит: звать `tasq_release` с `outcome: "completed"` повторно —
-безопасно, статус `done` остаётся.
+## Work
 
-Из `idea` и из `todo` в `done` перехода нет — только через `in_progress`, то есть через аренду.
-`force` матрицу переходов не снимает.
+Renew long work (`make all` in a container takes eight minutes, and there are often three runs) with
+`tasq_renew {token}` before the term runs out. Renewal after expiry is impossible — there is no lease
+left.
 
-## Записать след
+Resources that cannot be shared (a file, a directory, a port) are taken together with the lease:
+`tasq_claim {ref, reserve: ["src/api"]}`. A taken resource names its holder.
 
-`comment_add {ref, content}` — единственное место, где остаётся «что проверено и на чём».
-Записывать ДО перевода в `done`: комментарий переживает сессию, текст ответа — нет. В комментарий
-класть: команду и её вывод, коммиты по хешам, явно — чего НЕ проверяли. Закрытая задача без такого
-комментария через месяц неотличима от закрытой «чтобы не висела».
+## Close
 
-## Завести задачу
+```
+tasq_release {token, outcome: "completed", comment: "…"}   # closes, drops the lease, records the outcome
+```
+
+The outcome of the work goes to `comment`, not to the node description: the description is the
+statement of the task (what was asked and by what sign it counts as done), and rewriting it in the past
+tense leaves the next pass without a statement. The comment is written by the very call that closes the
+work; a separate `comment_add` afterwards gets forgotten and the node is already closed.
+
+A decision that affects the project goes to a note (`note add --type decision`), not to a comment: a
+note has a kind, and decisions are found by searching them.
+
+The outcome is not optional: `completed` — the work is done, `failed` — it did not work out, `released`
+— do not close, hand it back to whoever picks it up next (that is the default).
+
+**`release` without an outcome rolls the node back to the status it had before the claim and resets its
+progress.** That is where the old advice "close through `node_update` and never call `release`" came
+from — it treated the symptom. With `outcome: "completed"` the same call closes the node and drops the
+lease; `node_update` is needed for the status neither at the start nor at the end.
+
+If the node is already closed and the lease still hangs, calling `tasq_release` with
+`outcome: "completed"` again is safe: the status stays `done`.
+
+There is no transition from `idea` or `todo` to `done` — only through `in_progress`, that is, through a
+lease. `force` does not lift the transition matrix.
+
+## Leave a trace
+
+The comment is the only place where "what was checked and against what" survives: it outlives the
+session, the text of an answer does not. Put into the comment the command and its output, commits by
+hash, and explicitly what was NOT checked. A closed task without such a comment is indistinguishable, a
+month later, from one closed "so it stops hanging".
+
+Write it with the call that closes the work (`tasq_release` with `comment`) — then a task cannot close
+without a trace. A separate `comment_add` is needed only when the outcome is written later: into a task
+closed by someone else, or when the check outlasted the closing.
+
+What goes where:
+
+| what | where |
+| --- | --- |
+| outcome of the work, checks, commits | comment (at closing) |
+| a decision that affects the project | note (`note add --type decision`) |
+| what to hand to the next holder | `checkpoint` on `release` |
+| the statement of the task | description (`--desc`), not a journal |
+
+## Create a task
 
 ```
 node_create {title, parent, description, priority, weight, estimated_hours}
 ```
 
-- Вид узла выводится из глубины: под эпиком — задача, глубина 3 и ниже — подзадача. `subtask` на
-  глубине 2 отбивается.
-- В `description` писать ГРАНИЦУ работы и проверяемый исход, а не пересказ названия: по описанию
-  следующий возьмётся за задачу без реконструкции замысла.
-- `estimated_hours` ставить при заведении, потом можно менять через `node_update`.
+- The kind follows the depth: under an epic it is a task, at depth 3 and below a subtask. `subtask` at
+  depth 2 is refused.
+- In `description` write the BOUNDARY of the work and a checkable outcome, not a retelling of the title:
+  by the description the next pass takes the task without reconstructing the intent.
+- `estimated_hours` is set on creation and can be changed later through `node_update`.
 
-## Блокировки
+## Blockers
 
-`tasq_link {from, to, kind: "blocks"}`: `from` ждёт `to`. Заблокированный узел не предлагается к
-захвату, а попытка закрыть его отвечает `UNMET_PREREQUISITES` с именем держателя.
+`tasq_link {from, to, kind: "blocks"}`: `from` waits for `to`. A blocked node is not offered for claim,
+and an attempt to close it answers `UNMET_PREREQUISITES` naming the holder.
 
-**`blocked` — это связь, а не статус:** узел может иметь `status: idea` и
-`effective_status: blocked`. Причину смотреть в `node_get` → `blocked_by` (или `tasq show` →
-строка «blocked by»), а не догадываться по статусу. Задача «в blocked без причины» — это узел с
-ребром, о котором не написали в описании; дописать причину дешевле, чем разбираться потом.
+**`blocked` is an edge, not a status:** a node may have `status: idea` and `effective_status: blocked`.
+Look for the reason in `node_get` → `blocked_by` (or `tasq show` → the "blocked by" line) instead of
+guessing from the status. A task "blocked without a reason" is a node with an edge nobody wrote about;
+writing the reason down costs less than sorting it out later.
 
-## Что читать перед планированием
+## What to read before planning
 
-- `tasq_context {ref}` — узел с детьми, родителем и блокерами; обязателен `ref`.
-- `tasq_dashboard` — один проект или все; обязателен `project`.
-- `tasq_stats` — сколько вызовов, отказов и повторов было за окно (наблюдаемость, а не задачи).
-- `activity_log {entity, action}` — что происходило; `entity` отличает узел от комментария.
+- `tasq_context {ref}` — the node with its children, parent and blockers; `ref` is required.
+- `tasq_dashboard` — one project or all of them; `project` is required.
+- `tasq_stats` — how many calls, failures and retries over a window (observability, not tasks).
+- `activity_log {entity, action}` — what was happening; `entity` tells a node from a comment.
 
-## Чего не делать
+## What not to do
 
-- Не поднимать статус правкой ради вида доски: `in_progress` означает «взято в работу», и это
-  защищено арендой не из вредности.
-- Не закрывать эпик по числу закрытых подзадач. Счётчик говорит «всё сделано» и тогда, когда
-  подзадача закрыта по чужому поводу; проверять приёмку.
-- Не начинать работу, не проверив ПОСЫЛКУ задачи по коду: доска накапливает задачи, чьё условие уже
-  выполнено другим шагом.
-- Не держать родителя в `in_progress` без конца, если он оказался барьером: завести под барьер
-  отдельный узел, родителя закрыть.
+- Do not raise a status by hand for the look of the board: `in_progress` means "taken into work", and a
+  lease guards it for a reason.
+- Do not close an epic by the count of closed subtasks. The counter says "all done" also when a subtask
+  was closed for an unrelated reason; check the acceptance.
+- Do not start work without checking the PREMISE of the task against the code: the board accumulates
+  tasks whose condition was already met by another step.
+- Do not keep a parent `in_progress` forever when it turned out to be a barrier: create a separate node
+  under the barrier and close the parent.

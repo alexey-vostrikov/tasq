@@ -140,6 +140,7 @@ fn ascii_chart_with_and_without_data() {
         &held.token,
         tasq::lease::Outcome::Completed,
         None,
+        None,
         true,
     )
     .expect("release");
@@ -192,6 +193,7 @@ fn project_deadline_comes_from_open_nodes() {
         &project,
         &held.token,
         tasq::lease::Outcome::Completed,
+        None,
         None,
         true,
     )

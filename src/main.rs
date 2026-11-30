@@ -436,6 +436,9 @@ enum Command {
         /// Checkpoint for whoever picks the node up next
         #[arg(long)]
         checkpoint: Option<String>,
+        /// Result of the work, written to the comment journal
+        #[arg(long)]
+        comment: Option<String>,
         /// Finish despite unfinished children or blockers
         #[arg(long)]
         force: bool,
@@ -2824,6 +2827,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             token,
             outcome,
             checkpoint,
+            comment,
             force,
         } => {
             let (mut conn, project) =
@@ -2838,6 +2842,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 token,
                 outcome,
                 checkpoint.as_deref(),
+                comment.as_deref(),
                 *force,
             )?;
             if cli.json {

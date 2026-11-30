@@ -283,6 +283,7 @@ fn finishing_with_an_open_blocker_is_refused() {
         &blocker_held.token,
         lease::Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("close blocker");

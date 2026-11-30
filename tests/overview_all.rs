@@ -112,6 +112,7 @@ fn close(conn: &mut Connection, project: &Project, node_ref: &str) {
         &held.token,
         lease::Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect("release");

@@ -336,6 +336,7 @@ tasq release [ОПЦИИ]
 | --- | --- | --- | --- |
 | `--outcome` | `OUTCOME` | `released` | What happened to the work |
 | `--checkpoint` | `CHECKPOINT` | — | Checkpoint for whoever picks the node up next |
+| `--comment` | `COMMENT` | — | Result of the work, written to the comment journal |
 | `--force` | — | — | Finish despite unfinished children or blockers |
 
 ## `holders`

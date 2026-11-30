@@ -152,6 +152,7 @@ fn a_token_belongs_to_its_project() {
         &held.token,
         lease::Outcome::Released,
         None,
+        None,
         false,
     )
     .expect("release");
@@ -200,6 +201,7 @@ fn completing_with_an_open_blocker_is_refused() {
         &held.token,
         lease::Outcome::Completed,
         None,
+        None,
         false,
     )
     .expect_err("блокер открыт");
@@ -218,6 +220,7 @@ fn completing_with_an_open_blocker_is_refused() {
         &alfa,
         &held.token,
         lease::Outcome::Completed,
+        None,
         None,
         true,
     )
@@ -283,6 +286,7 @@ fn token_errors_are_specific() {
         &alfa,
         &unknown,
         lease::Outcome::Released,
+        None,
         None,
         false,
     )

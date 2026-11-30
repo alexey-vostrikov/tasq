@@ -355,6 +355,7 @@ fn release_frees_the_resources() {
         &lease.token,
         Outcome::Released,
         None,
+        None,
         false,
     )
     .expect("release");

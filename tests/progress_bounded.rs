@@ -163,6 +163,7 @@ fn seeded_tree(conn: &mut Connection, project: &Project) -> Vec<node::Node> {
             &held.token,
             lease::Outcome::Completed,
             None,
+            None,
             false,
         )
         .expect("completed");

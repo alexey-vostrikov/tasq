@@ -71,7 +71,7 @@ pub fn release(
     token: &str,
     outcome: LeaseOutcome,
 ) -> Result<()> {
-    lease::release(conn, project, token, outcome, None, true)?;
+    lease::release(conn, project, token, outcome, None, None, true)?;
     Ok(())
 }
 
