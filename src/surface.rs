@@ -1563,7 +1563,12 @@ pub const OPERATIONS: &[Operation] = &[
                 name: "outcome",
                 kind: Kind::Choice(&["released", "failed", "completed"]),
                 required: false,
-                description: "",
+                // Без описания поле выглядело необязательным украшением, и агент закрывал задачу
+                // через `node_update`, оставляя аренду висеть до истечения: в базе это
+                // `end_reason = 'expired'` на уже закрытом узле, а доска показывала работу,
+                // которой нет. Предел в 80 символов не даёт объяснить это здесь — объяснение в
+                // `skills/workflow.md`, а тут назван главный случай и цена умолчания.
+                description: "completed closes; failed cancels; released (default) reopens, resets progress",
                 cli: CliName::Same,
             },
             Arg {

@@ -631,6 +631,28 @@ pub fn release(
         .unwrap_or_else(|| attempt.dot_id.clone());
     let node = node::resolve(conn, project, &format!("#{}", attempt.node_id))
         .or_else(|_| node::resolve(conn, project, &key))?;
+    // Закрытие адресовано работе, а не узлу, который в работу не попадал: `release` пишет статус в
+    // том же вызове, и без этой проверки он закрывал узел, выведенный из работы под той же арендой
+    // (`claim` → `set --status backlog` → `release --outcome completed` давал `done` без работы).
+    //
+    // Проверка узкая намеренно: `review` — законное состояние под живой арендой (работа сделана,
+    // ждёт проверки), как и `blocked`/`deferred` в середине работы. Отказ только для статусов
+    // «работа не начиналась»: они и означают, что закрывать нечего.
+    //
+    // Узел берётся из попытки (`attempt.node_id`), подменить его ссылкой нельзя — проверка про
+    // статус, а не про адрес.
+    if matches!(
+        node.stored_status(),
+        crate::status::Status::Idea
+            | crate::status::Status::Backlog
+            | crate::status::Status::Planned
+            | crate::status::Status::Todo
+    ) {
+        return Err(Error::NotInProgress {
+            dot_id: node.dot_id.clone(),
+            status: node.status.clone(),
+        });
+    }
     let target = match outcome {
         Outcome::Completed => crate::status::Status::Done,
         Outcome::Released | Outcome::Failed => crate::status::Status::Todo,

@@ -8,9 +8,9 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5883 |
-| `core` | 21 | 3000 | 2941 |
-| `agent` | 29 | 4000 | 3689 |
+| `full` | 48 | 6000 | 5902 |
+| `core` | 21 | 3000 | 2960 |
+| `agent` | 29 | 4000 | 3708 |
 | `read-only` | 18 | 2000 | 1992 |
 | `migration` | 6 | 800 | 597 |
 
@@ -37,7 +37,7 @@
 | `tasq_next` | full, core, agent, read-only | 111 | — | What to work on next, with the reason for the choice |
 | `tasq_claim` | full, core, agent | 205 | `ref` | Take an expiring lease on a node; returns the token for renew and release |
 | `tasq_renew` | full, core, agent | 114 | `token` | Extend a lease before it expires |
-| `tasq_release` | full, core, agent | 147 | `token` | Close a lease: released, failed or completed |
+| `tasq_release` | full, core, agent | 166 | `token` | Close a lease: released, failed or completed |
 | `tasq_reserve` | full | 163 | `token` | Add or drop resources on a live lease: paths, globs and logical keys |
 | `tasq_holdings` | full, core, agent, read-only | 79 | — | Live leases and the resources they hold |
 | `tasq_link` | full, core, agent | 139 | `from`, `to` | Link two nodes; blocks means from waits for to |

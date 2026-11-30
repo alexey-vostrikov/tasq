@@ -985,6 +985,43 @@ pub fn update(
     let tx = db::write_tx(conn)?;
     tx.execute(&sql, params_from_iter(values.iter()))?;
     let actor = patch.actor.unwrap_or("-");
+
+    // Закрытие работы закрывает и аренду — иначе `set --status done` и `release --outcome
+    // completed` дают разный результат: первый оставлял попытку открытой, и она жила до
+    // истечения (`end_reason = 'expired'`) уже на закрытом узле. Доска показывала аренду на
+    // сделанном, `holders` называл держателя, `stat` считал часы работы на закрытой задаче.
+    //
+    // Причина перехода остаётся за арендой, когда она была: закрытие шло через неё, и это
+    // правда о факте, а не украшение — по этой же причине `release` пишет `LeaseCompleted`.
+    // Без живой попытки (закрывают узел, который в работе не был) причина — ручная.
+    let closed_attempts: Vec<i64> = if changes
+        .iter()
+        .any(|change| change.column == "status" && change.new.as_deref() == Some("done"))
+    {
+        let ids: Vec<i64> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM attempts WHERE node_id = ?1 AND ended_at IS NULL")?;
+            let rows = stmt.query_map(params![node.id], |row| row.get(0))?;
+            rows.collect::<std::result::Result<Vec<i64>, _>>()?
+        };
+        for id in &ids {
+            tx.execute(
+                "UPDATE attempts SET ended_at = ?1, end_reason = 'completed' WHERE id = ?2",
+                params![now_iso(), id],
+            )?;
+            // Резервы снимаются вместе с арендой: иначе ресурс остаётся занятым закрытой работой
+            // до уборки просроченных, и следующий держатель ждёт зря.
+            tx.execute(
+                "UPDATE reservations SET released_at = ?1
+                 WHERE attempt_id = ?2 AND released_at IS NULL",
+                params![now_iso(), id],
+            )?;
+        }
+        ids
+    } else {
+        Vec::new()
+    };
+
     for change in &changes {
         let is_status = change.column == "status";
         // Факт перехода пишется здесь же: ручной переход — одна из причин, и он не должен
@@ -995,7 +1032,11 @@ pub fn update(
                 node.id,
                 change.old.as_deref(),
                 change.new.as_deref().unwrap_or("-"),
-                history::Cause::Manual,
+                if closed_attempts.is_empty() {
+                    history::Cause::Manual
+                } else {
+                    history::Cause::LeaseCompleted
+                },
                 actor,
             )?;
         }

@@ -195,6 +195,15 @@ pub enum Error {
     #[error("node {dot_id} is already {state}")]
     AlreadyInState { dot_id: String, state: String },
 
+    /// Закрытие аренды адресовано узлу, который в работу не попадал.
+    ///
+    /// `release` пишет статус в том же вызове, поэтому до этой проверки он закрывал узел,
+    /// выведенный из работы под той же арендой: `claim` → `set --status backlog` → `release
+    /// --outcome completed` давал `done` без работы. Отказ до записи оставляет базу нетронутой,
+    /// а в тексте видно, где узел на самом деле.
+    #[error("node {dot_id} is {status}: only a node in progress can be released")]
+    NotInProgress { dot_id: String, status: String },
+
     /// Глубина за пределом (`node::MAX_DEPTH`).
     ///
     /// Число берётся из константы, а не повторяется в тексте: иначе сообщение переживёт
@@ -277,6 +286,7 @@ impl Error {
             Error::ActiveAttemptExists { .. } => "ACTIVE_ATTEMPT_EXISTS",
             Error::LeaseExpired { .. } => "LEASE_EXPIRED",
             Error::NotYourAttempt => "NOT_YOUR_ATTEMPT",
+            Error::NotInProgress { .. } => "NOT_IN_PROGRESS",
             Error::ResourceReservationConflict { .. } => "RESOURCE_RESERVATION_CONFLICT",
             Error::TooManyReservations { .. } => "TOO_MANY_RESERVATIONS",
             Error::PathOutsideProject(_) => "PATH_OUTSIDE_PROJECT",
@@ -328,6 +338,9 @@ impl Error {
             Error::ProjectNotFound { .. } => "run `tasq list projects` to see the available keys",
             Error::ProjectMismatch { .. } => {
                 "drop --project or name the project the lease belongs to"
+            }
+            Error::NotInProgress { .. } => {
+                "claim the node first: a lease exists only while the node is in progress"
             }
             Error::ProjectNotEmpty { .. } => {
                 "archive it instead, or pass --force to delete the content"

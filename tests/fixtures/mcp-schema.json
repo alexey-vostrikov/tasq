@@ -1318,6 +1318,7 @@
           "type": "boolean"
         },
         "outcome": {
+          "description": "completed closes; failed cancels; released (default) reopens, resets progress",
           "enum": [
             "released",
             "failed",
