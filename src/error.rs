@@ -201,7 +201,9 @@ pub enum Error {
     /// выведенный из работы под той же арендой: `claim` → `set --status backlog` → `release
     /// --outcome completed` давал `done` без работы. Отказ до записи оставляет базу нетронутой,
     /// а в тексте видно, где узел на самом деле.
-    #[error("node {dot_id} is {status}: only a node in progress can be released")]
+    #[error(
+        "node {dot_id} is {status}, not in progress: release closes work, and this node never entered it"
+    )]
     NotInProgress { dot_id: String, status: String },
 
     /// Глубина за пределом (`node::MAX_DEPTH`).
@@ -340,7 +342,7 @@ impl Error {
                 "drop --project or name the project the lease belongs to"
             }
             Error::NotInProgress { .. } => {
-                "claim the node first: a lease exists only while the node is in progress"
+                "claim the node to start the work: release closes what the lease opened"
             }
             Error::ProjectNotEmpty { .. } => {
                 "archive it instead, or pass --force to delete the content"
