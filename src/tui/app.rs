@@ -364,7 +364,7 @@ impl App {
         // перечитывания: доска перечитывается на каждом тике (раз в четверть секунды), и сброс по
         // нему означал бы, что прокрутить панель невозможно вовсе.
         if self.shown != reference {
-            self.state.sidebar_scroll = 0;
+            self.state.card_scroll = 0;
             self.state.detail_scroll = 0;
             self.shown = reference.clone();
         }
@@ -587,7 +587,15 @@ impl App {
                                 | Intent::ScrollPageUp
                                 | Intent::ScrollTop
                         ) {
-                            return self.scroll(self.state.view == model::View::Kanban, intent);
+                            let target = if self.state.mode == model::Mode::Node {
+                                ScrollTarget::Card
+                            } else if self.state.view == model::View::Kanban {
+                                ScrollTarget::Detail
+                            } else {
+                                // В виде списка текстовых панелей нет: прокручивать нечего.
+                                return Outcome::Ignored;
+                            };
+                            return self.scroll(target, intent);
                         }
                         if intent == Intent::ChangeStatus {
                             self.prepare_statuses();
@@ -609,7 +617,7 @@ impl App {
     /// Нужна после ресайза и после смены узла: предел мог уменьшиться, а сохранённое смещение —
     /// остаться больше него, и панель показала бы пустоту вместо текста.
     pub fn clamp_panels(&mut self) {
-        self.state.sidebar_scroll = self.state.sidebar_scroll.min(self.hits.sidebar.max);
+        self.state.card_scroll = self.state.card_scroll.min(self.hits.card.max);
         self.state.detail_scroll = self.state.detail_scroll.min(self.hits.detail.max);
     }
 
@@ -652,16 +660,14 @@ impl App {
     /// Предел и шаг берутся из измерений ПРОШЛОГО кадра: их сделала отрисовка, и до следующего
     /// кадра они верны — содержимое и ширина панели между двумя кадрами не меняются. Так прокрутка
     /// не может уехать за конец текста и показать пустоту даже на один тик.
-    fn scroll(&mut self, task: bool, intent: Intent) -> Outcome {
-        let measured = if task {
-            self.hits.detail
-        } else {
-            self.hits.sidebar
+    fn scroll(&mut self, target: ScrollTarget, intent: Intent) -> Outcome {
+        let measured = match target {
+            ScrollTarget::Card => self.hits.card,
+            ScrollTarget::Detail => self.hits.detail,
         };
-        let offset = if task {
-            &mut self.state.detail_scroll
-        } else {
-            &mut self.state.sidebar_scroll
+        let offset = match target {
+            ScrollTarget::Card => &mut self.state.card_scroll,
+            ScrollTarget::Detail => &mut self.state.detail_scroll,
         };
         // Шаг построчный у колеса и страничный у клавиш страницы — и это два разных шага.
         //
@@ -701,17 +707,28 @@ impl App {
             // Колесо над панелью листает панель, над доской — курсор. Что под указателем, знает
             // карта кадра: без неё колесо над длинным описанием двигало бы выбранный узел, то есть
             // работало бы не там, куда человек смотрит.
+            // Карточка занимает всю область доски, и попаданий у неё нет: колесо над ней — это
+            // колесо над текстом, который она показывает. Проверка режима идёт первой, иначе
+            // колесо двигало бы список под карточкой, которого не видно.
+            MouseEventKind::ScrollDown if self.state.mode == model::Mode::Node => {
+                self.scroll(ScrollTarget::Card, Intent::ScrollDown)
+            }
+            MouseEventKind::ScrollUp if self.state.mode == model::Mode::Node => {
+                self.scroll(ScrollTarget::Card, Intent::ScrollUp)
+            }
             MouseEventKind::ScrollDown => match self.hits.find(mouse.column, mouse.row) {
-                Some(super::hits::Hit::Sidebar) => self.scroll(false, Intent::ScrollDown),
-                Some(super::hits::Hit::Detail) => self.scroll(true, Intent::ScrollDown),
+                Some(super::hits::Hit::Detail) => {
+                    self.scroll(ScrollTarget::Detail, Intent::ScrollDown)
+                }
                 _ => match self.state.focus {
                     model::Focus::Projects => self.state.apply(Intent::ProjectDown),
                     model::Focus::Board => self.state.apply(Intent::MoveDown),
                 },
             },
             MouseEventKind::ScrollUp => match self.hits.find(mouse.column, mouse.row) {
-                Some(super::hits::Hit::Sidebar) => self.scroll(false, Intent::ScrollUp),
-                Some(super::hits::Hit::Detail) => self.scroll(true, Intent::ScrollUp),
+                Some(super::hits::Hit::Detail) => {
+                    self.scroll(ScrollTarget::Detail, Intent::ScrollUp)
+                }
                 _ => match self.state.focus {
                     model::Focus::Projects => self.state.apply(Intent::ProjectUp),
                     model::Focus::Board => self.state.apply(Intent::MoveUp),
@@ -751,7 +768,7 @@ impl App {
                     // Колесо листает панель, но клик по ней означает «открыть узел» (см. выше);
                     // для правой панели клика нет: она показывает то же, что и карточка, и
                     // отдельного действия у неё нет.
-                    Some(super::hits::Hit::Sidebar) | None => Outcome::Ignored,
+                    None => Outcome::Ignored,
                 }
             }
             _ => Outcome::Ignored,
@@ -1265,6 +1282,19 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
         KeyCode::Home => Some(Key::Home),
         _ => None,
     }
+}
+
+/// Какую текстовую панель листает прокрутка.
+///
+/// Две разные панели, а не флаг «это задача или нет»: карточка открыта поверх доски и живёт своей
+/// жизнью, описание под канбаном меняется вместе с курсором. Флаг когда-то значил именно это, но
+/// имя перестало отвечать смыслу, как только панелей стало две и ни одна из них не «задача».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollTarget {
+    /// Карточка узла: единственный полный вид узла.
+    Card,
+    /// Описание задачи под канбаном.
+    Detail,
 }
 
 /// Куда поставить окно, чтобы курсор в него попал, — с запасом до края.
@@ -2627,22 +2657,20 @@ mod tests {
         assert_eq!(super::keep_visible(19, 0, pane), 0);
     }
 
-    /// Колесо над панелью листает панель, а не курсор доски.
+    /// Колесо в карточке листает карточку, а не курсор доски.
     ///
-    /// Это и была ошибка: панель длиной в экран стояла на месте, а колесо над ней двигало
-    /// выбранный узел — то есть работало не там, куда человек смотрит.
+    /// Это ошибка того же рода, что и колесо над панелью: инструмент работает не там, куда человек
+    /// смотрит. Проверяется режим, а не попадание — карточка занимает всю область доски, и
+    /// попаданий у неё нет.
     #[test]
-    fn the_wheel_over_a_panel_scrolls_the_panel() {
+    fn the_wheel_over_the_card_scrolls_the_card() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1", "DEMO-2"])]));
-        app.hits.sidebar = super::super::hits::Pane {
+        app.state.mode = model::Mode::Node;
+        app.hits.card = super::super::hits::Pane {
             rows: 6,
             max: 20,
             margin: 0,
         };
-        app.hits.add(
-            ratatui::layout::Rect::new(90, 0, 30, 40),
-            super::super::hits::Hit::Sidebar,
-        );
         assert_eq!(
             app.step(Event::Mouse(mouse_wheel_at(
                 MouseEventKind::ScrollDown,
@@ -2653,13 +2681,13 @@ mod tests {
         );
         // Колесо двигает на строку: страница перебрасывала с начала комментариев на середину.
         assert_eq!(
-            app.state.sidebar_scroll, 1,
-            "колесо сдвинуло панель не на строку"
+            app.state.card_scroll, 1,
+            "колесо сдвинуло карточку не на строку"
         );
         assert_eq!(
             app.selected().map(|row| row.dot_id.as_str()),
             Some("DEMO-1"),
-            "колесо над панелью сдвинуло курсор доски"
+            "колесо над карточкой сдвинуло курсор доски"
         );
     }
 
@@ -2697,11 +2725,15 @@ mod tests {
         assert_eq!(app.state.detail_scroll, 3, "вверх прокрутка идёт на шаг");
     }
 
-    /// Клавиши страниц листают панель, которая видна: на списке — правую, на канбане — задачу.
+    /// Клавиши страниц листают то, что видно: в карточке — карточку, на канбане — задачу.
+    ///
+    /// В виде списка прокручивать нечего: панели «узел» больше нет, а у доски своя прокрутка по
+    /// курсору. Прежняя проверка ждала прокрутку правой панели и стала бы зелёной от того, чего
+    /// на экране уже нет.
     #[test]
-    fn the_page_keys_scroll_the_visible_panel() {
+    fn the_page_keys_scroll_what_is_on_screen() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
-        app.hits.sidebar = super::super::hits::Pane {
+        app.hits.card = super::super::hits::Pane {
             rows: 10,
             max: 30,
             margin: 0,
@@ -2713,13 +2745,18 @@ mod tests {
         };
 
         let page_down = || Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        // Список: панелей нет — страница ничего не делает и не просит перерисовку впустую.
+        assert_eq!(app.step(page_down()), Outcome::Ignored);
+        assert_eq!(app.state.card_scroll, 0);
+
+        // Карточка: страница листает карточку и не трогает описание под канбаном.
+        app.state.mode = model::Mode::Node;
         assert_eq!(app.step(page_down()), Outcome::Redraw);
-        assert_eq!(
-            app.state.sidebar_scroll, 9,
-            "страница вниз не полистала панель"
-        );
+        assert_eq!(app.state.card_scroll, 9, "страница не полистала карточку");
         assert_eq!(app.state.detail_scroll, 0, "полисталась невидимая панель");
 
+        // Канбан: страница листает описание задачи.
+        app.state.mode = model::Mode::Board;
         app.state.view = model::View::Kanban;
         app.step(page_down());
         assert_eq!(
@@ -2744,6 +2781,6 @@ mod tests {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
         let page_down = Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(app.step(page_down), Outcome::Ignored);
-        assert_eq!(app.state.sidebar_scroll, 0);
+        assert_eq!(app.state.card_scroll, 0);
     }
 }

@@ -677,27 +677,12 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     ])
     .areas(frame.area());
 
-    // Панель проектов слева, доска в центре, сведения об узле справа. Боковая панель
-    // показывается только у списка: в канбане колонкам нужна вся ширина, иначе они становятся
-    // в четыре знака.
-    let sidebar = app.state.view == model::View::List && body.width > PANEL_WIDTH + 60;
-    let [panel, main, side] = if sidebar {
-        Layout::horizontal([
-            Constraint::Length(PANEL_WIDTH),
-            Constraint::Min(20),
-            Constraint::Length(SIDEBAR_WIDTH),
-        ])
-        .areas(body)
-    } else {
-        let [panel, main] =
-            Layout::horizontal([Constraint::Length(PANEL_WIDTH), Constraint::Min(20)]).areas(body);
-        [panel, main, ratatui::layout::Rect::default()]
-    };
-
+    // Панель проектов слева, доска справа — на всю оставшуюся ширину. Панели «узел» здесь больше
+    // нет: полный вид узла — карточка (Enter), и держать второй такой же вид сбоку значило бы
+    // показывать одно и то же в двух местах и расходиться в них при первой правке.
+    let [panel, main] =
+        Layout::horizontal([Constraint::Length(PANEL_WIDTH), Constraint::Min(20)]).areas(body);
     hits.absorb(draw_panel(frame, app, panel));
-    if sidebar {
-        hits.absorb(draw_sidebar(frame, app, side));
-    }
 
     // Шапка: счётчики доски. Проект здесь не выбирается — панель слева делает это лучше, показывая
     // все проекты и подсвечивая активный; дублировать её строкой «проект: KEY ▾» значит тратить
@@ -719,19 +704,17 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
             app.board.open, app.board.done, app.board.overdue, app.board.leased
         )
     };
-    // Одна строка, а не две: переключателя проекта в шапке нет. Панель слева показывает все
-    // проекты и подсвечивает активный — второй способ выбрать то же самое занимал строку экрана
-    // и подсказывал клавишу, которая и так написана внизу.
-    let [header, content] =
-        Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(main);
+    // Счётчики — ПОД доской, одной строкой без рамки.
+    //
+    // Сверху они отодвигали доску на три строки (рамка, строка, рамка), а доска — то, ради чего
+    // экран открыт. Внизу это фон:数字 на него смотрят, когда нужен итог, а не когда выбирают
+    // строку. Рамка снята по той же причине: она стоила две строки ради линии вокруг четырёх слов.
+    let [content, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(main);
     let theme = app.theme;
     frame.render_widget(
-        Paragraph::new(Line::from(counters).style(theme.dim_style())).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(theme.border_style()),
-        ),
-        header,
+        Paragraph::new(Line::from(counters).style(theme.dim_style())),
+        footer,
     );
 
     // Форма, поиск и карточка занимают основную область: это временные режимы, и человек
@@ -741,7 +724,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     match app.state.mode {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content),
         model::Mode::Search => draw_search(frame, app, content),
-        model::Mode::Node => draw_card(frame, app, content),
+        model::Mode::Node => hits.absorb(draw_card(frame, app, content)),
         _ => match app.state.view {
             model::View::List => hits.absorb(draw_list(frame, app, content)),
             model::View::Kanban => hits.absorb(draw_kanban(frame, app, content)),
@@ -766,10 +749,19 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         Paragraph::new(Line::from(mode_text).style(mode_style)),
         mode_line,
     );
+    // Подсказка — про то, что человек видит. В карточке `j`/`k` листают текст, а не строки доски,
+    // и `h`/`l` там нечего листать: одна подсказка на все режимы говорила бы неправду в двух
+    // третях случаев.
+    let hints = if app.state.mode == model::Mode::Node {
+        "j/k — прокрутка, PgUp/PgDn — страница, m — комментарий, n — заметка, e — правка, c/r — аренда, s — статус, Esc — назад, q — выход"
+    } else {
+        "j/k — строки, h/l — колонки, Enter — карточка, c/r — аренда, s — статус, v — вид, D — скрыть выполненное, A — архив, B — ветка, PgUp/PgDn — панель, T — тема, q — выход"
+    };
     frame.render_widget(
         Paragraph::new(Line::from(format!(
-            "{}   j/k — строки, h/l — колонки, Enter — карточка, c/r — аренда, s — статус, v — вид, D — скрыть выполненное, A — архив, B — ветка, PgUp/PgDn — панель, T — тема, q — выход{}",
+            "{}   {}{}",
             app.state.mode.title(),
+            hints,
             // Активные переключатели виду называются и в подсказке: иначе человек не отличит
             // «архив пуст» от «архив скрыт» — на экране оба выглядят одинаково.
             {
@@ -1022,80 +1014,6 @@ fn border_for(app: &app::App, panel: model::Focus) -> Style {
     }
 }
 
-/// Ширина боковой панели: цепочка контекста, заметки и комментарии.
-pub const SIDEBAR_WIDTH: u16 = 32;
-
-/// Боковая панель с тем, что относится к выбранному узлу.
-///
-/// Три раздела, а не один список: это разные вопросы («где я в дереве», «что решено», «что
-/// сказали»), и смешивать их значило бы заставить человека разбирать строки по виду.
-fn draw_sidebar(
-    frame: &mut ratatui::Frame<'_>,
-    app: &app::App,
-    area: ratatui::layout::Rect,
-) -> Hits {
-    let mut hits = Hits::default();
-    let theme = app.theme;
-    // Ширина нужна до раскладки комментариев: комментарий переносится вручную, чтобы подчеркнуть
-    // именно последнюю визуальную строку, а для этого нужна та же ширина, что у виджета.
-    let width = area.width.saturating_sub(2).max(1);
-    let mut lines: Vec<Line<'_>> = Vec::new();
-    let heading = |text: &'static str| Line::from(text).style(theme.header_style());
-    lines.push(heading("контекст"));
-    for entry in &app.context {
-        lines.push(Line::from(format!("  {entry}")).style(theme.text_style()));
-    }
-    lines.push(Line::from(""));
-    lines.push(heading("заметки"));
-    for note in &app.notes {
-        lines.push(Line::from(format!("  {note}")).style(theme.dim_style()));
-    }
-    lines.push(Line::from(""));
-    lines.push(heading("комментарии"));
-    for comment in &app.comments {
-        // Комментарии разделяются подчёркиванием последней визуальной строки, а не пустой
-        // строкой или линией: в панели шириной около сорока колонок каждая граница стоила бы
-        // целой строки экрана, а подчёркивание — атрибут ячейки и места не занимает.
-        lines.extend(comment_lines(comment, width, theme.dim_style()));
-    }
-    // Панель узкая: заметка в три слова занимает три строки, а не одну. Поэтому предел
-    // прокрутки — в строках после переноса, а не в записях: иначе колесо останавливалось бы на
-    // середине последней заметки.
-    let rows = usize::from(area.height.saturating_sub(2)).max(1);
-    // Высота в строках считается ДО передачи строк в виджет: виджет их забирает, а мера нужна и
-    // после. Своя мера, а не `Paragraph::line_count`: тот в ratatui 0.30 закрыт как нестабильный.
-    let height = wrapped_height(&lines, usize::from(width));
-    // `trim: false`, а не `true`: подчёркивание последней строки комментария тянется до правого
-    // края пробелами, а `trim: true` эти пробелы выбрасывает — линия обрывалась бы под словом.
-    // Заодно сохраняется отступ продолжений: он тоже начинается с пробелов.
-    let paragraph = Paragraph::new(lines)
-        .wrap(ratatui::widgets::Wrap { trim: false })
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(theme.border_style())
-                .title(" узел "),
-        );
-    hits.sidebar = hits::Pane {
-        rows,
-        max: height.saturating_sub(rows),
-        margin: 0,
-    };
-    hits.add(area, Hit::Sidebar);
-    frame.render_widget(
-        paragraph.scroll((offset_of(app.state.sidebar_scroll), 0)),
-        area,
-    );
-    draw_scrollbar(
-        frame,
-        theme,
-        area,
-        hits.sidebar,
-        usize::from(offset_of(app.state.sidebar_scroll)),
-    );
-    hits
-}
-
 /// Форма узла: поля по одному, текущее помечено.
 ///
 /// Показываются ВСЕ поля сразу, а не одно: человек должен видеть, что он уже ввёл, иначе
@@ -1172,10 +1090,15 @@ fn draw_search(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::la
         results,
     );
 }
-
-/// Карточка узла: заголовок, поля и подсказка.
-fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) {
+/// Карточка узла: единственный полный вид узла — метаданные, контекст, описание, заметки,
+/// комментарии, с прокруткой по строкам и полосой на границе.
+///
+/// Панели «узел» справа больше нет: она показывала то же самое, только в виде списка и на широком
+/// окне, и комментарии были доступны лишь там — то есть в канбане их не было вовсе. Два вида
+/// одного узла расходятся при первой правке, и человек не знает, какому верить.
+fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) -> Hits {
     let theme = app.theme;
+    let mut hits = Hits::default();
     let Some(row) = app.selected() else {
         frame.render_widget(
             Paragraph::new("узел не выбран")
@@ -1188,45 +1111,100 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                 ),
             area,
         );
-        return;
+        return hits;
     };
     let status = app.selected_status().unwrap_or("-");
-    let status_line = Line::from(format!(
-        "статус {}   приоритет {}   прогресс {}",
-        status, row.priority, row.progress
-    ))
-    .style(Style::default().fg(theme.status(status)));
-    let lease = match &row.lease_holder {
-        Some(holder) => {
-            Line::from(format!("держатель {holder}")).style(Style::default().fg(theme.leased))
-        }
-        None => Line::from("держатель -").style(theme.dim_style()),
-    };
-    let lines = vec![
+    let width = usize::from(area.width.saturating_sub(2)).max(1);
+    let heading = |text: &'static str| Line::from(text).style(theme.header_style());
+    let mut lines: Vec<Line<'static>> = vec![
         Line::from(row.dot_id.clone()).style(theme.header_style()),
         Line::from(row.title.clone()).style(theme.text_style()),
         Line::from(""),
-        status_line,
+        Line::from(format!(
+            "статус {}   приоритет {}   прогресс {}",
+            status, row.priority, row.progress
+        ))
+        .style(Style::default().fg(theme.status(status))),
         Line::from(format!(
             "покрыто {}   срок {}",
             row.progress,
             row.due_date.as_deref().unwrap_or("-")
         ))
         .style(theme.dim_style()),
-        lease,
-        Line::from(""),
+        match &row.lease_holder {
+            Some(holder) => {
+                Line::from(format!("держатель {holder}")).style(Style::default().fg(theme.leased))
+            }
+            None => Line::from("держатель -").style(theme.dim_style()),
+        },
+    ];
+
+    if !app.context.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("контекст"));
+        for entry in &app.context {
+            lines.push(Line::from(format!("  {entry}")).style(theme.text_style()));
+        }
+    }
+    if !app.detail.trim().is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("описание"));
+        for paragraph in app.detail.trim_end().split('\n') {
+            lines.push(Line::from(format!("  {paragraph}")).style(theme.text_style()));
+        }
+    }
+    if !app.notes.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("заметки"));
+        for note in &app.notes {
+            lines.push(Line::from(format!("  {note}")).style(theme.dim_style()));
+        }
+    }
+    if !app.comments.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("комментарии"));
+        for comment in &app.comments {
+            // Подчёркивание последней визуальной строки вместо разделителя: граница стоила бы
+            // целой строки экрана, а атрибут ячейки места не занимает.
+            lines.extend(comment_lines(
+                comment,
+                area.width.saturating_sub(2),
+                theme.dim_style(),
+            ));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(
         Line::from("m — комментарий, n — заметка, e — правка, Esc — назад")
             .style(theme.dim_style()),
-    ];
+    );
+
+    // Предел прокрутки — в строках после переноса: длинное описание переносится, и предел по
+    // числу абзацев останавливал бы листание на середине абзаца.
+    let rows = usize::from(area.height.saturating_sub(2)).max(1);
+    let height = wrapped_height(&lines, width);
+    let pane = Pane {
+        rows,
+        max: height.saturating_sub(rows),
+        // Карточка — текст: элемент здесь строка текста, запас как у панелей.
+        margin: 0,
+    };
+    hits.card = pane;
+    let offset = app.state.card_scroll.min(pane.max);
     frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(theme.focus_style())
-                .title(" карточка "),
-        ),
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((offset_of(offset), 0))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(theme.focus_style())
+                    .title(" карточка "),
+            ),
         area,
     );
+    draw_scrollbar(frame, theme, area, pane, offset);
+    hits
 }
 
 /// Доска списком: строка на узел.
@@ -1746,16 +1724,30 @@ mod tests {
     /// утверждение «граница видна» проходило бы, хотя границы нет.
     #[test]
     fn comments_underline_only_their_last_line() {
+        // Карточка требует выбранного узла: без строки она рисует «узел не выбран».
         let board = overview::Board {
             project: "DEMO".to_string(),
-            columns: Vec::new(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "узел".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
             overdue: 0,
             leased: 0,
-            open: 0,
+            open: 1,
             done: 0,
             incomplete: 0,
         };
         let mut app = app::App::new(board);
+        app.state.mode = model::Mode::Node;
         // Два комментария ОДНОГО автора: именно этот случай сейчас невидим — без границы два
         // сообщения подряд читаются как одно.
         app.comments = vec![
@@ -1773,7 +1765,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_sidebar(frame, &app, area);
+                draw_card(frame, &app, area);
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2604,13 +2596,15 @@ mod tests {
             long.contains('┃'),
             "длинный список без полосы прокрутки:\n{long}"
         );
-        // Полоса стоит на линии рамки, а не рядом с ней: каждый её символ — это тот же столбец,
-        // где была бы вертикальная линия. Иначе она отнимает столбец у содержимого.
-        assert_eq!(
-            long.matches('┃').count(),
-            long.matches("┃│").count(),
-            "полоса прокрутки не на границе окна:\n{long}"
-        );
+        // Полоса стоит на линии рамки, а не рядом с ней: каждый её символ — последний знак своей
+        // строки, то есть столбец, где была бы вертикальная черта. Внутри рамки она отнимала бы
+        // столбец у содержимого.
+        for line in long.lines().filter(|line| line.contains('┃')) {
+            assert!(
+                line.ends_with('┃'),
+                "полоса прокрутки не на границе окна: {line:?}"
+            );
+        }
 
         let short = draw_frame(&app::App::new(board(3)));
         assert!(
@@ -2814,15 +2808,15 @@ mod tests {
             !hits.is_empty(),
             "кадр не размечен: клик не найдёт ни строки, ни колонки"
         );
-        // Первая строка таблицы — под рамкой доски (1), шапкой доски (3) и шапкой таблицы (1).
-        // Шапка — три строки (рамка, счётчики, рамка), значит таблица начинается с пятой.
+        // Первая строка таблицы — под рамкой доски (1) и шапкой таблицы (1). Счётчики уехали под
+        // доску: сверху они отодвигали таблицу на три строки ради рамки вокруг четырёх слов.
         assert_eq!(
-            hits.find(60, 5),
+            hits.find(60, 2),
             Some(Hit::Row { column: 0, row: 0 }),
             "первая строка доски не там, где нарисована"
         );
         assert_eq!(
-            hits.find(60, 6),
+            hits.find(60, 3),
             Some(Hit::Row { column: 0, row: 1 }),
             "вторая строка доски не там, где нарисована"
         );
@@ -2861,34 +2855,48 @@ mod tests {
         assert_eq!(words_height("x", 0), 1);
     }
 
-    /// Панель узла измеряется кадром: длинный текст даёт ненулевой предел прокрутки, короткий —
-    /// нулевой. Это единственное место, где предел вообще известен.
+    /// Карточка измеряется кадром: длинное содержимое даёт ненулевой предел прокрутки, короткое —
+    /// нулевой. Это единственное место, где предел вообще известен: ширину знает раскладка, а
+    /// перенос строк — виджет.
     #[test]
-    fn the_sidebar_reports_its_scroll_limit() {
+    fn the_card_reports_its_scroll_limit() {
         let mut app = app::App::new(overview::Board {
             project: "DEMO".to_string(),
-            columns: Vec::new(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "узел".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
             overdue: 0,
             leased: 0,
-            open: 0,
+            open: 1,
             done: 0,
             incomplete: 0,
         });
-        app.context = (1..=40).map(|n| format!("DEMO-{n} узел {n}")).collect();
+        app.state.mode = model::Mode::Node;
         let mut terminal = Terminal::new(TestBackend::new(120, 20)).expect("terminal");
         let mut hits = Hits::default();
+        app.context = (1..=40).map(|n| format!("DEMO-{n} узел {n}")).collect();
         terminal
             .draw(|frame| {
                 hits = draw(frame, &app);
             })
             .expect("draw");
-        assert!(hits.sidebar.rows > 0, "высота панели не измерена");
+        assert!(hits.card.rows > 0, "высота карточки не измерена");
         assert!(
-            hits.sidebar.max > 0,
-            "длинный текст в панели дал предел прокрутки ноль"
+            hits.card.max > 0,
+            "длинное содержимое дало предел прокрутки ноль"
         );
 
-        // Короткий текст прокручивать некуда.
+        // Короткое содержимое прокручивать некуда.
         app.context = vec!["DEMO-1 единственный".to_string()];
         terminal
             .draw(|frame| {
@@ -2896,51 +2904,64 @@ mod tests {
             })
             .expect("draw");
         assert_eq!(
-            hits.sidebar.max, 0,
-            "короткий текст объявлен прокручиваемым"
+            hits.card.max, 0,
+            "короткое содержимое объявлено прокручиваемым"
         );
     }
 
-    /// Смещение панели действительно двигает текст: первая видимая строка меняется.
+    /// Смещение карточки действительно двигает текст: первая видимая строка меняется.
+    ///
+    /// Без этого сторожа прокрутка могла бы считаться работающей по одному только числу в
+    /// состоянии, а на экране текст стоял бы на месте.
     #[test]
-    fn the_sidebar_offset_moves_the_text() {
+    fn the_card_offset_moves_the_text() {
         let mut app = app::App::new(overview::Board {
             project: "DEMO".to_string(),
-            columns: Vec::new(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "узел".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
             overdue: 0,
             leased: 0,
-            open: 0,
+            open: 1,
             done: 0,
             incomplete: 0,
         });
+        app.state.mode = model::Mode::Node;
         app.context = (1..=40).map(|n| format!("DEMO-{n}")).collect();
 
-        let first_line = |app: &app::App| -> String {
-            let mut terminal = Terminal::new(TestBackend::new(120, 20)).expect("terminal");
+        let frame_text = |app: &app::App| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(60, 16)).expect("terminal");
             terminal
                 .draw(|frame| {
                     draw(frame, app);
                 })
                 .expect("draw");
             let buffer = terminal.backend().buffer().clone();
-            // Панель узла — справа: 32 знака от правого края, читается по её первой строке.
-            let left = 120 - SIDEBAR_WIDTH;
-            (left + 1..119)
-                .map(|x| buffer[(x, 1)].symbol())
-                .collect::<String>()
+            (0..16u16)
+                .map(|y| {
+                    (0..60u16)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
         };
 
-        let top = first_line(&app);
-        assert!(
-            top.contains("контекст") || top.contains("DEMO-1"),
-            "верх панели: {top:?}"
-        );
-        app.state.sidebar_scroll = 6;
-        let scrolled = first_line(&app);
-        assert_ne!(
-            scrolled, top,
-            "смещение не сдвинуло текст панели: {scrolled:?}"
-        );
+        let top = frame_text(&app);
+        assert!(top.contains("контекст"), "верх карточки: {top}");
+        app.state.card_scroll = 6;
+        let scrolled = frame_text(&app);
+        assert_ne!(scrolled, top, "смещение не сдвинуло текст карточки");
     }
 
     /// Панель задачи под канбаном тоже листается: предел считается по её собственной ширине.
@@ -3025,15 +3046,15 @@ mod tests {
         let mut app = app::App::new(board);
         app.refresh(&conn, &project).expect("refresh");
         app.state.detail_scroll = 3;
-        app.state.sidebar_scroll = 2;
+        app.state.card_scroll = 2;
 
         // Курсор на второй узел и перечитывание — как после `j`.
         app.state.row = 1;
         app.refresh(&conn, &project).expect("refresh");
         assert_eq!(app.state.detail_scroll, 0, "описание осталось пролистанным");
         assert_eq!(
-            app.state.sidebar_scroll, 0,
-            "панель узла осталась пролистанной"
+            app.state.card_scroll, 0,
+            "карточка осталась пролистанной на чужом тексте"
         );
     }
 }

@@ -263,7 +263,27 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 _ => None,
             };
         }
-        Mode::Board | Mode::Node => {}
+        // Карточка узла — единственный полный вид узла, и прокручивается она, а не курсор: узел
+        // уже выбран, двигать выбор некуда. Поэтому `j`/`k` и стрелки листают текст построчно, как
+        // колесо, а страницы — страницами.
+        //
+        // Переопределяется ТОЛЬКО это. Остальное (`m`, `n`, `e`, `c`, `r`, `s`, `q`, `Tab`, `Esc`)
+        // идёт общей таблицей: список разрешённых клавиш пришлось бы держать в двух местах, и они
+        // разошлись бы — первая же новая клавиша работала бы на доске и молчала в карточке.
+        Mode::Node => {
+            let remapped = match key {
+                K::Char('j') | K::Down => Some(I::ScrollDown),
+                K::Char('k') | K::Up => Some(I::ScrollUp),
+                K::PageDown => Some(I::ScrollPageDown),
+                K::PageUp => Some(I::ScrollPageUp),
+                K::Home => Some(I::ScrollTop),
+                _ => None,
+            };
+            if let Some(intent) = remapped {
+                return Some(intent);
+            }
+        }
+        Mode::Board => {}
     }
 
     match key {
@@ -368,13 +388,13 @@ pub struct State {
     pub chosen_status: Option<String>,
     /// Вид доски: список или канбан.
     pub view: View,
-    /// Прокрутка панелей: справа от списка и под канбаном.
+    /// Прокрутка текстовых панелей: карточки узла и описания под канбаном.
     ///
     /// Отдельно от курсора, потому что панель — это текст, а не список выбора: у неё нет строки,
     /// на которую можно встать, и «двигать выбор» в ней нечего. И отдельно друг от друга, потому
-    /// что это две разные панели с разным содержимым: пролистав описание задачи, человек не ждёт,
-    /// что уедет и цепочка контекста.
-    pub sidebar_scroll: usize,
+    /// что это две разные панели: карточка открыта поверх доски, а описание под канбаном меняется
+    /// с движением курсора, и пролистанное в одной не должно уводить другую.
+    pub card_scroll: usize,
     pub detail_scroll: usize,
     /// Смещение окна списка: сколько строк прокручено сверху.
     ///
@@ -770,11 +790,33 @@ mod tests {
         ];
         for (key, expected) in table {
             assert_eq!(intent(Mode::Board, key), Some(expected), "на доске {key:?}");
-            assert_eq!(
-                intent(Mode::Node, key),
-                Some(expected),
-                "в карточке узла {key:?}"
+            // В карточке отличается только движение: там листают текст, а не выбор. Всё остальное
+            // обязано совпадать с доской — иначе клавиша работает в одном виде и молчит в другом.
+            let moved = matches!(
+                key,
+                K::Char('j') | K::Char('k') | K::Down | K::Up | K::PageDown | K::PageUp | K::Home
             );
+            if moved {
+                assert!(
+                    matches!(
+                        intent(Mode::Node, key),
+                        Some(
+                            I::ScrollDown
+                                | I::ScrollUp
+                                | I::ScrollPageDown
+                                | I::ScrollPageUp
+                                | I::ScrollTop
+                        )
+                    ),
+                    "в карточке узла {key:?} должно листать текст, а не двигать выбор"
+                );
+            } else {
+                assert_eq!(
+                    intent(Mode::Node, key),
+                    Some(expected),
+                    "в карточке узла {key:?}"
+                );
+            }
         }
     }
 

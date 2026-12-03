@@ -22,8 +22,6 @@ pub enum Hit {
     Row { column: usize, row: usize },
     /// Панель текста под канбаном: клик открывает карточку узла, колесо её листает.
     Detail,
-    /// Правая панель со сведениями об узле (только у списка): колесо её листает.
-    Sidebar,
 }
 
 /// Собранные за кадр попадания.
@@ -52,7 +50,7 @@ pub struct Pane {
 pub struct Hits {
     items: Vec<(Rect, Hit)>,
     /// Измерения панелей этим кадром.
-    pub sidebar: Pane,
+    pub card: Pane,
     pub detail: Pane,
     /// Измерение списка: сколько строк видно и на сколько список прокручивается.
     ///
@@ -80,8 +78,8 @@ impl Hits {
     /// измерения собой; если их не перенести, панель перестаёт листаться ровно потому, что её
     /// нарисовали не там, где считали.
     pub fn absorb(&mut self, other: Hits) {
-        if other.sidebar.rows > 0 {
-            self.sidebar = other.sidebar;
+        if other.card.rows > 0 {
+            self.card = other.card;
         }
         if other.detail.rows > 0 {
             self.detail = other.detail;
