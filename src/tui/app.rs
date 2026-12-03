@@ -113,12 +113,13 @@ pub struct App {
     /// Отдаются в `--once` и в тестах: приёмка эпика — число, а не ощущение, и без счётчиков
     /// «стало легче» снова осталось бы на слово.
     pub stats: crate::watch::Stats,
-    /// Последний клик по доске: столбец, строка экрана и когда.
+    /// Последний клик по доске: ЧТО нажали (колонка и строка доски) и когда.
     ///
-    /// Нужен только для двойного клика — второго нажатия в том же месте за короткое время.
-    /// Хранится место НА ЭКРАНЕ, а не индекс узла: после прокрутки под тем же местом другая
-    /// строка, и «два клика по одному месту» не должны открывать узел, которого там не было.
-    last_click: Option<(u16, u16, std::time::Instant)>,
+    /// Хранится узел, а не клетка экрана: рука между двумя нажатиями сдвигается на клетку-две, и
+    /// сравнение клеток отбрасывало бы половину живых двойных кликов. После прокрутки под тем же
+    /// местом оказывается другой узел, поэтому случайного открытия не будет: сравнение идёт по
+    /// тому, что нажали, а не по тому, где стоял указатель.
+    last_click: Option<(usize, usize, std::time::Instant)>,
 }
 
 impl App {
@@ -710,11 +711,24 @@ impl App {
     /// Нажатия обрабатываются только левой кнопкой и только вниз: отпускание и правая кнопка
     /// ничего не значат, а реакция на отпускание превращала бы одно нажатие в два действия.
     fn step_mouse(&mut self, mouse: MouseEvent) -> Outcome {
-        // Двойной клик — это два нажатия ПОДРЯД. Колесо или правая кнопка между ними значат, что
-        // человек делает что-то ещё, и второе левое нажатие уже не продолжение первого.
-        if !matches!(
+        // Серию прерывает только ДРУГОЕ ДЕЙСТВИЕ: колесо или не левая кнопка. Движение и
+        // отпускание левой кнопки — не действие, а шум, и стирать на них отметку нельзя.
+        //
+        // Захват мыши включает режим 1003: терминал присылает `Up` после каждого нажатия и
+        // `Moved` на любое шевеление. Рука между двумя кликами сдвигается всегда, поэтому «шум
+        // прерывает серию» означало бы, что двойной клик живым человеком не набирается никогда —
+        // именно так и было: в юнит-тестах, где шума нет, всё проходило.
+        if matches!(
             mouse.kind,
-            MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left)
+            MouseEventKind::ScrollDown
+                | MouseEventKind::ScrollUp
+                | MouseEventKind::ScrollLeft
+                | MouseEventKind::ScrollRight
+                | MouseEventKind::Down(_)
+                | MouseEventKind::Up(_)
+        ) && !matches!(
+            mouse.kind,
+            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
         ) {
             self.last_click = None;
         }
@@ -786,7 +800,7 @@ impl App {
                         // Двойной клик по строке — то же, что `Enter`: открыть карточку. Один
                         // клик только ставит курсор, иначе «посмотреть, что это» и «открыть» были
                         // бы одним действием, и любой промах уводил бы с доски.
-                        if self.note_click(mouse.column, mouse.row) {
+                        if self.note_click(column, row) {
                             self.state.apply(Intent::Open)
                         } else {
                             Outcome::Redraw
@@ -807,11 +821,11 @@ impl App {
     ///
     /// Тем же путём, что Enter на панели: курсор панели ставится на номер, дальше работает
     /// модель. Свой код загрузки проекта здесь означал бы вторую копию переключения.
-    /// Отмечает клик и говорит, был ли он вторым в том же месте за короткое время.
+    /// Отмечает клик по строке доски и говорит, был ли он вторым по ней же и вовремя.
     ///
     /// После двойного клика отметка снимается: третье нажатие не должно открывать карточку ещё
     /// раз — иначе дрожащая рука превращает тройное нажатие в два открытия.
-    fn note_click(&mut self, column: u16, row: u16) -> bool {
+    fn note_click(&mut self, column: usize, row: usize) -> bool {
         let now = std::time::Instant::now();
         let double = self.last_click.is_some_and(|(last_column, last_row, at)| {
             last_column == column && last_row == row && now.duration_since(at) <= DOUBLE_CLICK
@@ -1413,7 +1427,7 @@ mod tests {
         );
 
         // Один клик — только курсор, карточка закрыта.
-        assert_eq!(app.step(Event::Mouse(mouse_click(20, 2))), Outcome::Redraw);
+        assert_eq!(click(&mut app, 20, 2), Outcome::Redraw);
         assert_eq!(
             app.state.mode,
             model::Mode::Board,
@@ -1422,7 +1436,7 @@ mod tests {
         assert_eq!(app.state.row, 1, "клик не поставил курсор на строку");
 
         // Второй в том же месте — карточка, как по `Enter`.
-        assert_eq!(app.step(Event::Mouse(mouse_click(20, 2))), Outcome::Redraw);
+        assert_eq!(click(&mut app, 20, 2), Outcome::Redraw);
         assert_eq!(
             app.state.mode,
             model::Mode::Node,
@@ -1447,7 +1461,11 @@ mod tests {
             super::super::hits::Hit::Row { column: 1, row: 1 },
         );
 
-        app.step(Event::Mouse(mouse_click(45, 5)));
+        assert_eq!(
+            click(&mut app, 45, 5),
+            Outcome::Redraw,
+            "один клик не поставил курсор"
+        );
         assert_eq!(
             app.state.mode,
             model::Mode::Board,
@@ -1459,7 +1477,7 @@ mod tests {
             "курсор не на карточке"
         );
 
-        app.step(Event::Mouse(mouse_click(45, 5)));
+        click(&mut app, 45, 5);
         assert_eq!(
             app.state.mode,
             model::Mode::Node,
@@ -1467,16 +1485,74 @@ mod tests {
         );
     }
 
+    /// Движение мыши и отпускание кнопки между кликами двойной клик не отменяют.
+    ///
+    /// Именно так работает живой терминал: захват мыши включает режим 1003, и `Moved` приходит на
+    /// любое шевеление, а `Up` — после каждого `Down`. Пока эти события считались «другим
+    /// действием», двойной клик не набирался рукой никогда, хотя в тестах без шума проходил.
+    #[test]
+    fn the_mouse_noise_between_clicks_keeps_the_double_click() {
+        let mut app = App::new(board(vec![("todo", vec!["DEMO-1", "DEMO-2"])]));
+        app.hits.add(
+            ratatui::layout::Rect::new(10, 2, 60, 1),
+            super::super::hits::Hit::Row { column: 0, row: 0 },
+        );
+
+        // Первый клик целиком, как его шлёт терминал.
+        app.step(Event::Mouse(mouse_click(10, 2)));
+        app.step(Event::Mouse(mouse_release(10, 2)));
+        // Рука сдвинулась на клетку — `Moved` в режиме 1003.
+        app.step(Event::Mouse(mouse_wheel_at(MouseEventKind::Moved, 11, 2)));
+        assert_eq!(
+            app.state.mode,
+            model::Mode::Board,
+            "шум открыл карточку раньше второго клика"
+        );
+
+        // Второй клик чуть в стороне, но в той же строке экрана.
+        app.step(Event::Mouse(mouse_click(11, 2)));
+        assert_eq!(
+            app.state.mode,
+            model::Mode::Node,
+            "движение мыши между кликами сломало двойной клик"
+        );
+    }
+
+    /// Правая кнопка между кликами серию прерывает: это другое действие, а не шум.
+    #[test]
+    fn the_right_button_between_clicks_breaks_the_double_click() {
+        let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
+        app.hits.add(
+            ratatui::layout::Rect::new(10, 2, 60, 1),
+            super::super::hits::Hit::Row { column: 0, row: 0 },
+        );
+        app.step(Event::Mouse(mouse_click(10, 2)));
+        let mut right = mouse_click(10, 2);
+        right.kind = MouseEventKind::Down(MouseButton::Right);
+        app.step(Event::Mouse(right));
+        app.step(Event::Mouse(mouse_click(10, 2)));
+        assert_eq!(
+            app.state.mode,
+            model::Mode::Board,
+            "правая кнопка между кликами не прервала серию"
+        );
+    }
+
     /// Два клика по РАЗНЫМ строкам карточку не открывают: это два выбора, а не двойной клик.
     #[test]
     fn clicks_on_different_rows_are_not_a_double_click() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1", "DEMO-2"])]));
+        // Две строки — два попадания: одна область на обе сделала бы тест бессмысленным.
         app.hits.add(
-            ratatui::layout::Rect::new(10, 2, 60, 2),
+            ratatui::layout::Rect::new(10, 2, 60, 1),
             super::super::hits::Hit::Row { column: 0, row: 0 },
         );
-        app.step(Event::Mouse(mouse_click(20, 2)));
-        app.step(Event::Mouse(mouse_click(20, 3)));
+        app.hits.add(
+            ratatui::layout::Rect::new(10, 3, 60, 1),
+            super::super::hits::Hit::Row { column: 0, row: 1 },
+        );
+        click(&mut app, 20, 2);
+        click(&mut app, 20, 3);
         assert_eq!(
             app.state.mode,
             model::Mode::Board,
@@ -1496,7 +1572,7 @@ mod tests {
             ratatui::layout::Rect::new(10, 2, 60, 1),
             super::super::hits::Hit::Row { column: 0, row: 0 },
         );
-        app.step(Event::Mouse(mouse_click(20, 2)));
+        click(&mut app, 20, 2);
         app.hits.detail = super::super::hits::Pane {
             rows: 4,
             max: 9,
@@ -1507,7 +1583,7 @@ mod tests {
             20,
             2,
         )));
-        app.step(Event::Mouse(mouse_click(20, 2)));
+        click(&mut app, 20, 2);
         assert_eq!(
             app.state.mode,
             model::Mode::Board,
@@ -1525,7 +1601,7 @@ mod tests {
             ratatui::layout::Rect::new(10, 2, 60, 1),
             super::super::hits::Hit::Row { column: 0, row: 0 },
         );
-        app.step(Event::Mouse(mouse_click(20, 2)));
+        click(&mut app, 20, 2);
         // Двигаем отметку в прошлое — так проверяется именно порог, а не скорость теста.
         app.last_click = app.last_click.map(|(column, row, at)| {
             (
@@ -1540,6 +1616,27 @@ mod tests {
             model::Mode::Board,
             "клик после паузы считается двойным"
         );
+    }
+
+    /// Отпускание левой кнопки в точке экрана — терминал присылает его после каждого нажатия.
+    fn mouse_release(column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind: MouseEventKind::Up(ratatui::crossterm::event::MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    /// Настоящий клик: нажатие и отпускание, как их присылает терминал с захватом мыши.
+    ///
+    /// Гонять в тестах одно нажатие нельзя — так проверяется путь, которого в жизни не бывает, и
+    /// ошибка «отпускание прерывает серию» остаётся невидимой.
+    fn click(app: &mut App, column: u16, row: u16) -> Outcome {
+        let pressed = app.step(Event::Mouse(mouse_click(column, row)));
+        // Отпускание прогоняется ради побочного действия: оно не должно стирать отметку клика.
+        app.step(Event::Mouse(mouse_release(column, row)));
+        pressed
     }
 
     /// Колесо в заданной точке экрана.
