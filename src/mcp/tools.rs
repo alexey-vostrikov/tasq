@@ -243,6 +243,42 @@ pub fn call(ctx: &mut Context, name: &str, args: &Value) -> Value {
 ///
 /// Проверяется только верхний уровень и элементы массивов строк: глубже начинается
 /// доменный разбор документа, у которого свои коды. `null` означает «не передано».
+/// Ближайшее объявленное имя, если оно достаточно близко, чтобы быть опечаткой.
+///
+/// Расстояние Левенштейна, своя реализация в двадцать строк вместо зависимости: нужен один вызов
+/// на ошибку, и тянуть крейт ради него — лишняя связь.
+///
+/// Порог — половина длины, но не меньше двух: без порога «похожим» окажется любое короткое имя
+/// (`ref` и `tags` на расстоянии трёх), и подсказка начнёт уверенно называть неверное имя, что
+/// хуже отсутствия подсказки.
+fn closest<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> Option<String> {
+    let limit = (name.chars().count() / 2).max(2);
+    known
+        .map(|candidate| (distance(name, candidate), candidate))
+        .filter(|(steps, _)| *steps <= limit)
+        .min_by_key(|(steps, _)| *steps)
+        .map(|(_, candidate)| candidate.to_string())
+}
+
+/// Сколько правок отделяет одно имя от другого (Левенштейн, посимвольно).
+fn distance(left: &str, right: &str) -> usize {
+    let left: Vec<char> = left.chars().collect();
+    let right: Vec<char> = right.chars().collect();
+    // Строка таблицы на каждую позицию: предыдущая строка нужна целиком, поэтому две, а не вся
+    // таблица — имена аргументов короткие, но лишнего выделения не нужно и здесь.
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = vec![0usize; right.len() + 1];
+    for (i, lhs) in left.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, rhs) in right.iter().enumerate() {
+            let substituted = previous[j] + usize::from(lhs != rhs);
+            current[j + 1] = substituted.min(previous[j + 1] + 1).min(current[j] + 1);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[right.len()]
+}
+
 fn check_arguments(name: &str, args: &Value) -> Result<()> {
     let definition = definition(name);
     let Some(schema) = definition.as_ref().and_then(|def| def.get("inputSchema")) else {
@@ -259,11 +295,22 @@ fn check_arguments(name: &str, args: &Value) -> Result<()> {
     };
 
     for (key, value) in arguments {
+        // `null` — это «поле есть, значения нет»: так клиенты шлют незаполненные поля формы.
+        // Отказывать на нём значило бы ломать нормальный вызов ради строгости.
         if value.is_null() {
             continue;
         }
         let Some(expected) = properties.get(key).and_then(|prop| prop.get("type")) else {
-            continue; // Лишние поля игнорируются: клиенты добавляют свои.
+            // Необъявленный ключ — отказ, а не «значит, необязательный».
+            //
+            // Пропускать его было тихой ошибкой: опечатка в имени аргумента (`parrent` вместо
+            // `parent`) неотличима от «аргумент не передан», и вызов делает другое действие с
+            // ответом об успехе. Агент читает код ошибки — предупреждение он не увидит.
+            return Err(Error::UnknownArgument {
+                tool: name.to_string(),
+                name: key.clone(),
+                similar: closest(key, properties.keys().map(String::as_str)),
+            });
         };
         let expected = expected.as_str().unwrap_or_default();
         let ok = match expected {
@@ -1437,5 +1484,41 @@ mod tests {
             let def = definition(name).expect("definition");
             assert_eq!(def["annotations"]["readOnlyHint"], json!(true), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod closest_tests {
+    use super::{closest, distance};
+
+    #[test]
+    fn a_typo_finds_the_real_name() {
+        let known = ["parent", "project", "ref", "renumber"];
+        assert_eq!(
+            closest("parrent", known.into_iter()),
+            Some("parent".to_string())
+        );
+        assert_eq!(
+            closest("projet", known.into_iter()),
+            Some("project".to_string())
+        );
+    }
+
+    #[test]
+    fn a_name_with_no_relative_gets_no_guess() {
+        // «похожего» нет — подсказка молчит: назвать неверное имя хуже, чем не назвать никакого.
+        let known = ["parent", "project"];
+        assert_eq!(closest("zzzzzzzz", known.into_iter()), None);
+    }
+
+    #[test]
+    fn distance_counts_edits() {
+        assert_eq!(distance("", ""), 0);
+        assert_eq!(distance("abc", "abc"), 0);
+        assert_eq!(distance("abc", "abd"), 1);
+        assert_eq!(distance("abc", "ab"), 1);
+        assert_eq!(distance("parent", "parrent"), 1);
+        // Перестановка — две правки: Левенштейн не считает её одной операцией.
+        assert_eq!(distance("ref", "rfe"), 2);
     }
 }

@@ -154,10 +154,13 @@ fn wrong_argument_types_are_refused() {
                 json!({ "ref": "TASQ-1", "ttl": "быстро" }),
             ),
             call(14, "node_list", json!({ "limit": "все" })),
+            // `reserve` — список ресурсов; строка вместо массива должна быть отказом типа.
+            // Раньше здесь стояло `resources`: поле не объявлено, сервер его молча пропускал, и
+            // проверка типа на этом вызове была фиктивной — отказ приходил по токену, а не по типу.
             call(
                 15,
                 "tasq_reserve",
-                json!({ "token": "x", "resources": "src/api" }),
+                json!({ "token": "x", "reserve": "src/api" }),
             ),
             call(16, "tasq_burnup", json!({ "metric": "очки" })),
             call(
@@ -374,6 +377,70 @@ fn description_lock_takes_only_booleans() {
         assert!(
             text.contains("expected boolean"),
             "отказ обязан назвать ожидаемый тип: {text}"
+        );
+    }
+}
+
+/// Неизвестный аргумент — отказ с подсказкой, а не молчаливое «значит, необязательный».
+///
+/// Это сторож на самый дорогой вид тихой ошибки: опечатка в имени аргумента делает не то действие
+/// и отвечает успехом (`parrent` вместо `parent` создавал корневой эпик вместо подзадачи).
+/// Проверяется снаружи — кодом ответа и текстом подсказки.
+mod unknown_argument {
+    use super::*;
+
+    fn answer(name: &str, arguments: Value) -> (String, String) {
+        let dir = temp_dir("unknown");
+        init(&dir);
+        let responses = session(&dir, &[initialize(), call(10, name, arguments)]);
+        let response = responses.last().expect("ответ");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let code = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|value| value["code"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        (code, text)
+    }
+
+    #[test]
+    fn a_misnamed_argument_names_the_right_one() {
+        let (code, text) = answer(
+            "node_create",
+            json!({"title": "задача", "parrent": "TASQ-1"}),
+        );
+        assert_eq!(code, "UNKNOWN_ARGUMENT", "отказ не назвал себя: {text}");
+        assert!(text.contains("parrent"), "имя не названо: {text}");
+        assert!(
+            text.contains("did you mean `parent`"),
+            "подсказка не предложила верное имя: {text}"
+        );
+    }
+
+    #[test]
+    fn a_correct_call_is_not_refused() {
+        let (code, text) = answer("node_create", json!({"title": "задача"}));
+        assert_ne!(code, "UNKNOWN_ARGUMENT", "верный вызов отвергнут: {text}");
+    }
+
+    #[test]
+    fn null_is_absence_and_not_a_mistake() {
+        // Клиенты присылают незаполненные поля как `null`; отказ на них сломал бы нормальный вызов.
+        let (code, text) = answer(
+            "node_create",
+            json!({"title": "задача", "parent": null, "priority": null}),
+        );
+        assert_ne!(code, "UNKNOWN_ARGUMENT", "null принят за ошибку: {text}");
+    }
+
+    #[test]
+    fn a_query_without_arguments_is_not_a_mistake() {
+        let (code, text) = answer("tasq_next", json!({}));
+        assert_ne!(
+            code, "UNKNOWN_ARGUMENT",
+            "пустые аргументы отвергнуты: {text}"
         );
     }
 }

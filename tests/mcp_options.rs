@@ -374,10 +374,13 @@ fn burnup_snapshot_over_mcp() {
                 "node_create",
                 json!({ "title": "Эпик", "due_date": "2099-01-01" }),
             ),
+            // `snapshot` здесь НЕ передаётся: он объявлен в `cli_only` как служебная операция
+            // расписания, которой у агента нет. Раньше он стоял в этом вызове, сервер его молча
+            // пропускал, и тест «снимок через MCP» проходил, ничего не проверяя.
             call(
                 2,
                 "tasq_burnup",
-                json!({ "metric": "points", "ascii": true, "snapshot": true }),
+                json!({ "metric": "points", "ascii": true }),
             ),
             call(3, "tasq_risk", json!({ "threshold": 1.0 })),
         ],
@@ -402,4 +405,39 @@ fn burnup_snapshot_over_mcp() {
     assert!(risk.is_object(), "{risk}");
     assert!(risk["at_risk"].is_array(), "{risk}");
     assert_eq!(risk["checked"], Value::from(true), "{risk}");
+}
+
+/// То, что объявлено `cli_only`, через MCP отвергается, а не игнорируется молча.
+///
+/// `cli_only` — обещание: «у агента этого нет по такой-то причине». Пока лишний аргумент
+/// пропускался, обещание проверялось только чтением таблицы: вызов с `snapshot` проходил и не
+/// делал снимка, то есть агент считал работу сделанной.
+#[test]
+fn a_cli_only_argument_is_refused_over_mcp() {
+    let dir = temp_dir("cli-only");
+    let init = Command::new(bin())
+        .current_dir(&dir)
+        .args(["init", "--key", "TASQ"])
+        .output()
+        .expect("init");
+    assert!(init.status.success());
+
+    let responses = session(
+        &dir,
+        &[
+            initialize(),
+            call(1, "tasq_burnup", json!({ "snapshot": true })),
+        ],
+    );
+    let response = responses.last().expect("ответ");
+    assert!(
+        response["result"]["isError"] == Value::Bool(true),
+        "аргумент, объявленный cli_only, принят молча: {response}"
+    );
+    let body = body(response);
+    assert_eq!(
+        body["code"].as_str(),
+        Some("UNKNOWN_ARGUMENT"),
+        "отказ не назвал себя: {body}"
+    );
 }

@@ -238,6 +238,23 @@ pub enum Error {
     #[error("invalid {field} value {value}")]
     InvalidValue { field: String, value: String },
 
+    /// Аргумент вызова с таким именем не объявлен у инструмента.
+    ///
+    /// Отдельный код, а не `INVALID_VALUE`: значение тут ни при чём — аргумента с таким именем
+    /// нет вовсе. «invalid parrent value» отправило бы искать ошибку в значении, которого не
+    /// существует, и скрыло бы настоящую причину — опечатку в имени.
+    ///
+    /// Разница между «неизвестный аргумент» и «аргумент не передан» — это разница между отказом и
+    /// молчаливым другим действием: `node_create` с `parrent` вместо `parent` создавал корневой
+    /// эпик вместо подзадачи и отвечал успехом.
+    #[error("{tool}: unknown argument `{name}`")]
+    UnknownArgument {
+        tool: String,
+        name: String,
+        /// Похожее объявленное имя, если оно есть.
+        similar: Option<String>,
+    },
+
     /// Общий шаблон пытаются удалить из проекта.
     ///
     /// Отдельный код, а не `INVALID_VALUE`: общий шаблон существует и найден, отказ не в имени —
@@ -304,6 +321,7 @@ impl Error {
             Error::MoveIntoSelf { .. } => "MOVE_INTO_SELF",
             Error::MigrationBroken { .. } => "MIGRATION_BROKEN",
             Error::InvalidValue { .. } => "INVALID_VALUE",
+            Error::UnknownArgument { .. } => "UNKNOWN_ARGUMENT",
             Error::GlobalTemplate { .. } => "GLOBAL_TEMPLATE",
             Error::NoTerminal { .. } => "NO_TERMINAL",
             Error::Io(_) | Error::Sqlite(_) => "STORAGE_ERROR",
@@ -317,6 +335,18 @@ impl Error {
     pub fn hint(&self) -> String {
         if let Error::InvalidTransition { from, kind, .. } = self {
             return transition_hint(from, kind);
+        }
+        // Опечатку в имени аргумента называем предполагаемым именем, а не советом «проверьте
+        // аргументы»: совет отправляет читать описание инструмента, а имя — сразу чинит вызов.
+        if let Error::UnknownArgument {
+            tool,
+            similar: Some(similar),
+            ..
+        } = self
+        {
+            return format!(
+                "did you mean `{similar}`? `{tool}` declares its arguments in tools/list"
+            );
         }
         self.static_hint().to_string()
     }
@@ -404,6 +434,13 @@ impl Error {
                 "restore the database from a backup: the migration was rolled back untouched"
             }
             Error::InvalidValue { .. } => "check the allowed values with --help",
+            Error::UnknownArgument { tool, .. } => {
+                // Список аргументов живёт в описании инструмента: держать его вторым экземпляром
+                // здесь значило бы завести третье место, которое разойдётся с первым.
+                let _ = tool;
+                "check the argument names in the tool description (`tools/list`); \
+                 a misnamed argument is not the same as an omitted one"
+            }
             Error::GlobalTemplate { .. } => {
                 "run `template rm` without --project, or remove the file in templates/"
             }
