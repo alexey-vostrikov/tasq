@@ -569,7 +569,11 @@ impl App {
                         // кадра не видит и знать не должна.
                         if matches!(
                             intent,
-                            Intent::ScrollDown | Intent::ScrollUp | Intent::ScrollTop
+                            Intent::ScrollDown
+                                | Intent::ScrollUp
+                                | Intent::ScrollPageDown
+                                | Intent::ScrollPageUp
+                                | Intent::ScrollTop
                         ) {
                             return self.scroll(self.state.view == model::View::Kanban, intent);
                         }
@@ -613,13 +617,21 @@ impl App {
         } else {
             &mut self.state.sidebar_scroll
         };
-        // Шаг — почти вся панель: строка в панели это часть абзаца, и построчное движение
-        // заставляло бы читать по одной строке. Минус одна строка остаётся как зацепка: видно,
-        // что текст продолжается, а не начинается заново.
+        // Шаг построчный у колеса и страничный у клавиш страницы — и это два разных шага.
+        //
+        // Прежний довод («строка в панели — часть абзаца, построчное движение заставляет читать по
+        // одной») не выдержал встречи с сайдбаром: там пять комментариев с переносами, и страница
+        // (`rows − 1`) больше половины содержимого — колесо перебрасывало с начала на середину, и
+        // прочитанное терялось. Но и обратное неверно: клавиша страницы, двигающая одну строку,
+        // перестаёт быть клавишей страницы. Поэтому `PageDown`/`PageUp` листают страницу (минус
+        // строка-зацепка), а колесо и построчное движение — строку.
+        let line = 1usize;
         let page = measured.rows.saturating_sub(1).max(1);
         let next = match intent {
-            Intent::ScrollDown => (*offset + page).min(measured.max),
-            Intent::ScrollUp => offset.saturating_sub(page),
+            Intent::ScrollDown => (*offset + line).min(measured.max),
+            Intent::ScrollUp => offset.saturating_sub(line),
+            Intent::ScrollPageDown => (*offset + page).min(measured.max),
+            Intent::ScrollPageUp => offset.saturating_sub(page),
             Intent::ScrollTop => 0,
             _ => return Outcome::Ignored,
         };
@@ -2413,9 +2425,10 @@ mod tests {
             ))),
             Outcome::Redraw
         );
+        // Колесо двигает на строку: страница перебрасывала с начала комментариев на середину.
         assert_eq!(
-            app.state.sidebar_scroll, 5,
-            "шаг не равен высоте панели без строки"
+            app.state.sidebar_scroll, 1,
+            "колесо сдвинуло панель не на строку"
         );
         assert_eq!(
             app.selected().map(|row| row.dot_id.as_str()),
@@ -2434,8 +2447,8 @@ mod tests {
             ratatui::layout::Rect::new(0, 20, 60, 6),
             super::super::hits::Hit::Detail,
         );
-        // Три шага по три строки: 3, 6, 7 — дальше предел.
-        for expected in [3, 6, 7, 7] {
+        // Колесо двигает по строке: 1, 2, 3, 4 — а предел в семь дальше не пускает.
+        for expected in [1, 2, 3, 4] {
             app.step(Event::Mouse(mouse_wheel_at(
                 MouseEventKind::ScrollDown,
                 10,
@@ -2451,7 +2464,7 @@ mod tests {
             10,
             22,
         )));
-        assert_eq!(app.state.detail_scroll, 4, "вверх прокрутка идёт на шаг");
+        assert_eq!(app.state.detail_scroll, 3, "вверх прокрутка идёт на шаг");
     }
 
     /// Клавиши страниц листают панель, которая видна: на списке — правую, на канбане — задачу.

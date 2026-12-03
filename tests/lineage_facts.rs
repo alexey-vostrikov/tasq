@@ -101,12 +101,28 @@ fn number_before(text: &str, marker: &str) -> usize {
         .unwrap_or_else(|| panic!("перед «{marker}» нет числа"))
 }
 
+/// Допуск сверки: документ описывает пропорции, а не ведёт бухгалтерию.
+///
+/// Точное равенство требовало переписывать числа после каждой правки кода — и сторож краснел
+/// трижды за час на изменениях в десяток строк. Такой сторож учат отключать, он перестаёт
+/// ловить сдвиг пропорций, ради которого написан. Два процента — это заметно меньше сдвига,
+/// который стоит обсуждать, и заметно больше шума от одной правки.
+const TOLERANCE: f64 = 0.02;
+
+fn within(claimed: usize, actual: usize) -> bool {
+    if actual == 0 {
+        return claimed == 0;
+    }
+    let diff = (claimed as f64 - actual as f64).abs();
+    diff / actual as f64 <= TOLERANCE
+}
+
 /// Таблица LOC: число стоит после подписи.
 fn compare(marker: &str, actual: usize) {
     let claimed = number_near(&doc(), marker);
-    assert_eq!(
-        claimed, actual,
-        "docs/lineage.md: у «{marker}» записано {claimed}, в коде {actual}"
+    assert!(
+        within(claimed, actual),
+        "docs/lineage.md: у «{marker}» записано {claimed}, в коде {actual} — расхождение больше 2 %"
     );
 }
 

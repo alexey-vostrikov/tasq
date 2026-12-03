@@ -162,8 +162,13 @@ pub enum Intent {
     ///
     /// Панель — не доска: у неё нет курсора, и двигать там нечего. Поэтому прокручивается само
     /// окно текста, а не выбор в нём; на списке это правая панель, на канбане — панель задачи.
+    /// Колесо мыши и построчное движение: одна строка за раз.
     ScrollDown,
     ScrollUp,
+    /// `PageDown`/`PageUp`: страница за раз. Отдельный интент, а не тот же `ScrollDown`, потому что
+    /// клавиша страницы обещает страницу — иначе она ведёт себя как колесо и перестаёт быть нужной.
+    ScrollPageDown,
+    ScrollPageUp,
     ScrollTop,
     /// Запустить поиск по введённому запросу.
     SearchRun,
@@ -287,10 +292,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         // (`D`, `A`, `T`) вместе, и человек ищет их рядом.
         K::Char('B') => Some(I::ToggleBranch),
         K::Tab => Some(I::FocusNext),
-        // Панель листается страницами, а не строками: строка в ней — это часть абзаца, и
-        // построчное движение заставляло бы читать по одной строке.
-        K::PageDown => Some(I::ScrollDown),
-        K::PageUp => Some(I::ScrollUp),
+        // Клавиша страницы листает страницу: это её обещание. Построчно двигает колесо.
+        K::PageDown => Some(I::ScrollPageDown),
+        K::PageUp => Some(I::ScrollPageUp),
         K::Home => Some(I::ScrollTop),
         K::Char('q') => Some(I::Quit),
         _ => None,
@@ -592,7 +596,9 @@ impl State {
             I::ToggleBranch => O::Act(I::ToggleBranch),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
-            I::ScrollDown | I::ScrollUp | I::ScrollTop => O::Ignored,
+            I::ScrollDown | I::ScrollUp | I::ScrollPageDown | I::ScrollPageUp | I::ScrollTop => {
+                O::Ignored
+            }
             I::ToggleView => {
                 self.view = match self.view {
                     View::List => View::Kanban,
