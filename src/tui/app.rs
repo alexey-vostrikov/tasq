@@ -716,6 +716,15 @@ impl App {
     pub fn clamp_panels(&mut self) {
         self.state.card_scroll = self.state.card_scroll.min(self.hits.card.max);
         self.state.detail_scroll = self.state.detail_scroll.min(self.hits.detail.max);
+        // Список и колонки тоже зажимаются пределом, но НЕ подтягиваются к курсору: после
+        // перечитывания доска могла стать короче, и окно обязано остаться в её границах. Раньше
+        // это делала отрисовка через `keep_visible`, и она же мешала доехать до конца.
+        self.state.list_scroll = self.state.list_scroll.min(self.hits.list.max);
+        for (index, pane) in self.hits.columns.iter().enumerate() {
+            if let Some(slot) = self.state.column_scroll.get_mut(index) {
+                *slot = (*slot).min(pane.max);
+            }
+        }
     }
 
     /// Сдвигает окно за курсором: окно стоит, пока курсор внутри, и едет только у границы с запасом.
@@ -1814,11 +1823,12 @@ mod tests {
 
         // Низ полосы — заведомо дальше, чем строк в первой колонке: это и есть условие паники.
         let bar = (0..20)
+            .rev()
             .filter_map(|row| match app.hits.find(119, row) {
                 Some(super::super::hits::Hit::Scrollbar(bar)) => Some((row, bar)),
                 _ => None,
             })
-            .next_back()
+            .next()
             .expect("полосы нет в карте попаданий");
         assert!(
             bar.1.offset_at(bar.0) > app.state.rows_here(),
@@ -1871,6 +1881,103 @@ mod tests {
             app.state.row,
             app.state.rows[0]
         );
+    }
+
+    /// Полоса доходит до САМОГО НИЗА: последняя строка списка видна.
+    ///
+    /// Здесь стоял дефект: отрисовка применяла запас (`keep_visible`) к сохранённому окну, и каждый
+    /// кадр отъезжала назад, чтобы оставить запас над курсором. Полоса ставила окно на конец, кадр
+    /// возвращал его — и до последней строки было не доехать ни кликом, ни перетаскиванием.
+    #[test]
+    fn the_scrollbar_reaches_the_last_row() {
+        let (mut app, mut terminal) = drawn_long_board(40, 20);
+        let pane = app.hits.list;
+        assert!(pane.max > 0, "список не прокручивается — тест бессмыслен");
+        assert!(
+            pane.rows < 40,
+            "в окно влезли все строки — прокрутки нет: {}",
+            pane.rows
+        );
+
+        // Самый низ полосы — последняя строка трека.
+        let bottom = (0..20)
+            .rev()
+            .find(|row| {
+                matches!(
+                    app.hits.find(119, *row),
+                    Some(super::super::hits::Hit::Scrollbar(_))
+                )
+            })
+            .expect("полосы нет");
+        click(&mut app, 119, bottom);
+        redraw(&mut app, &mut terminal);
+        assert_eq!(app.state.list_scroll, pane.max, "окно не встало на конец");
+
+        // И та же проверка ОКНОМ: последняя строка действительно на экране.
+        assert_eq!(
+            last_row_in_window(&mut app, &mut terminal).as_deref(),
+            Some("DEMO-40"),
+            "последняя строка списка не видна после прокрутки до низа"
+        );
+    }
+
+    /// То же, но перетаскиванием: довели ползунок до низа — увидели последнюю строку.
+    #[test]
+    fn dragging_the_scrollbar_to_the_bottom_reveals_the_last_row() {
+        let (mut app, mut terminal) = drawn_long_board(40, 20);
+        let bottom = (0..20)
+            .rev()
+            .find(|row| {
+                matches!(
+                    app.hits.find(119, *row),
+                    Some(super::super::hits::Hit::Scrollbar(_))
+                )
+            })
+            .expect("полосы нет");
+
+        // Зажали в самом верху и потащили вниз до конца трека.
+        app.step(Event::Mouse(mouse_click(119, 1)));
+        for row in 2..=bottom {
+            let mut drag = mouse_click(119, row);
+            drag.kind = MouseEventKind::Drag(MouseButton::Left);
+            app.step(Event::Mouse(drag));
+            redraw(&mut app, &mut terminal);
+        }
+        app.step(Event::Mouse(mouse_release(119, bottom)));
+        assert_eq!(
+            app.state.list_scroll, app.hits.list.max,
+            "перетаскивание не доехало до конца"
+        );
+        assert_eq!(
+            last_row_in_window(&mut app, &mut terminal).as_deref(),
+            Some("DEMO-40"),
+            "последняя строка не видна после перетаскивания до низа"
+        );
+    }
+
+    /// Последний адрес, который видно в ОКНЕ заданной высоты.
+    ///
+    /// Именно в окне, а не в кадре `--once`: тот строится по высоте всей доски, все строки влезают,
+    /// и проверка «последняя строка видна» проходит даже с дефектом. Высота окна — часть условия.
+    fn last_row_in_window(
+        app: &mut App,
+        terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    ) -> Option<String> {
+        redraw(app, terminal);
+        let buffer = terminal.backend().buffer().clone();
+        let mut found = None;
+        for y in 0..buffer.area().height {
+            let line: String = (0..buffer.area().width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            if let Some(token) = line
+                .split_whitespace()
+                .find(|token| token.starts_with("DEMO-"))
+            {
+                found = Some(token.to_string());
+            }
+        }
+        found
     }
 
     /// Перетаскивание тянет полосу за собой: смещение меняется на каждом движении.

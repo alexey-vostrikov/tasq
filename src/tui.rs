@@ -1533,11 +1533,11 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         // Строка таблицы занимает одну экранную строку — запас как в списке.
         margin: model::SCROLL_MARGIN,
     };
-    let scroll = app::keep_visible(
-        selected_flat.unwrap_or(0),
-        app.state.list_scroll.min(pane.max),
-        pane,
-    );
+    // Кадр рисует ОКНО, а не курсор: смещение — состояние, и трогать его отрисовка не имеет права.
+    // Здесь стоял `keep_visible`, и он перебивал сделанное руками: полоса ставила окно на конец
+    // списка, а следующий кадр отъезжал назад, чтобы оставить запас над курсором, — до последней
+    // строки было не доехать ни мышью, ни перетаскиванием.
+    let scroll = app.state.list_scroll.min(pane.max);
     hits.list = pane;
     // Строки экрана: первая — под рамкой (1) и шапкой таблицы (1), дальше по строке на узел.
     // Плоский индекс переводится в пару «колонка, строка» той же нумерацией, что у `offset` выше,
@@ -1677,20 +1677,9 @@ fn draw_kanban(
                 .unwrap_or(0)
                 .min(max)
         };
-        let scroll = if column_index == app.state.column {
-            app::keep_visible(
-                selected,
-                app.state
-                    .column_scroll
-                    .get(column_index)
-                    .copied()
-                    .unwrap_or(0)
-                    .min(max),
-                pane,
-            )
-        } else {
-            selected
-        };
+        // Как и у списка: кадр рисует сохранённое окно. Курсор за курсором двигает `follow_cursor`,
+        // а полоса — она сама; отрисовка в это не вмешивается.
+        let scroll = selected;
         hits.columns.push(pane);
         // Вся колонка — попадание «колонка»: клик ниже последней карточки ставит на неё курсор.
         // Карточки добавляются следом, поэтому клик по ним попадает в карточку, а не в колонку.
@@ -2733,9 +2722,22 @@ mod tests {
         });
         // Курсор двигается ДВИЖЕНИЕМ, а не присваиванием: окно теперь состояние, и оно следует за
         // шагом. Присвоение `state.row` его не тронуло бы — и это правильное поведение, не дефект.
+        // Первый кадр ДО клавиш: высоту окна и длину списка знает только отрисовка, и без
+        // измерений шаг курсора нечего двигать. В живом цикле кадр рисуется до приёма ввода —
+        // тест повторяет тот же порядок, а не полагается на то, что отрисовка сама подтянет окно.
         let down = || Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        let redraw = |app: &mut app::App, terminal: &mut Terminal<TestBackend>| {
+            terminal
+                .draw(|frame| {
+                    app.hits = draw(frame, app);
+                })
+                .expect("draw");
+        };
+        let mut first = Terminal::new(TestBackend::new(ONCE_WIDTH, 14)).expect("terminal");
+        redraw(&mut app, &mut first);
         for _ in 0..35 {
             app.step(down());
+            redraw(&mut app, &mut first);
         }
         assert_eq!(app.state.row, 35);
 
