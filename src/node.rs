@@ -1614,6 +1614,22 @@ pub fn move_node(
         None => (None, 1, String::new()),
     };
 
+    // Перенос, который не меняет адрес, не меняет НИЧЕГО: ни номера, ни `updated_at`, ни следа в
+    // журнале. Сравнивается адрес, а не родитель: адрес — то, на что ссылаются, и так же ловится
+    // «в корень», когда узел уже в корне.
+    //
+    // Без этой проверки номер считался занятым самим переносимым узлом (`taken` видел его же) и
+    // перенос уводил на следующий свободный: `mv TASQ-1.1 --parent TASQ-1` превращал адрес в
+    // TASQ-1.2, ломая ссылки из комментариев, заметок и чужих систем — и отвечал при этом успехом.
+    let unchanged = if parent_path.is_empty() {
+        node.seq.to_string()
+    } else {
+        format!("{parent_path}.{}", node.seq)
+    };
+    if !renumber && unchanged == node.path {
+        return Ok(node);
+    }
+
     let tx = db::write_tx(conn)?;
     // Проверка повторяется ВНУТРИ транзакции, и уже обходом по `parent_id`, а не по префиксу
     // пути. Причин две.
@@ -1652,8 +1668,8 @@ pub fn move_node(
     };
     let taken = |tx: &rusqlite::Transaction<'_>, path: &str| -> Result<bool> {
         Ok(tx.query_row(
-            "SELECT COUNT(*) FROM nodes WHERE project_id = ?1 AND path = ?2",
-            params![project.id, path],
+            "SELECT COUNT(*) FROM nodes WHERE project_id = ?1 AND path = ?2 AND id <> ?3",
+            params![project.id, path, node.id],
             |row| row.get::<_, i64>(0),
         )? > 0)
     };
