@@ -18,14 +18,16 @@ pub mod theme;
 
 use std::time::Duration;
 
-use hits::{Hit, Hits};
+use hits::{Hit, Hits, Pane};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::{execute, terminal};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{
+    Block, Borders, Cell, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
+};
 use rusqlite::Connection;
 
 use crate::error::Result;
@@ -842,12 +844,6 @@ fn wrapped_height(lines: &[Line<'_>], width: usize) -> usize {
         .sum()
 }
 
-/// Сколько строк остаётся ниже курсора, когда список начинает прокручиваться.
-///
-/// Четыре — потому что при чтении вверх над курсором помещается примерно столько же: запас
-/// снизу делает прокрутку симметричной, а не «курсор упёрся в рамку».
-const SCROLL_MARGIN: usize = 4;
-
 /// Комментарий, разложенный по визуальным строкам; последняя подчёркнута.
 ///
 /// Зачем свой перенос, если виджет умеет `Wrap`. Подчеркнуть нужно именно последнюю строку, а
@@ -1226,6 +1222,40 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
 }
 
 /// Доска списком: строка на узел.
+/// Полоса прокрутки у правой внутренней границы окна — только если прокручивать есть что.
+///
+/// «Есть что» — это `max > 0`, то есть содержимое не влезло. Полоса на коротком списке хуже
+/// отсутствующей: она обещает движение, которого нет, и человек ищет, что он упустил.
+///
+/// Столбец берётся внутри рамки (`width − 2`), а не поверх неё: рамка — граница панели, и полоса
+/// на ней читалась бы как часть оформления, а не как «здесь ещё текст».
+fn draw_scrollbar(
+    frame: &mut ratatui::Frame<'_>,
+    theme: crate::tui::theme::Theme,
+    area: ratatui::layout::Rect,
+    pane: Pane,
+    offset: usize,
+) {
+    if pane.max == 0 || area.width < 3 || area.height < 3 {
+        return;
+    }
+    let track = ratatui::layout::Rect::new(
+        area.x + area.width - 2,
+        area.y + 1,
+        1,
+        area.height.saturating_sub(2),
+    );
+    let mut state = ScrollbarState::new(pane.max).position(offset);
+    let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some("│"))
+        .thumb_symbol("┃")
+        .style(theme.border_style())
+        .thumb_style(Style::default().fg(theme.text));
+    frame.render_stateful_widget(bar, track, &mut state);
+}
+
 fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) -> Hits {
     let theme = app.theme;
     let mut hits = Hits::default();
@@ -1309,7 +1339,23 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         .iter()
         .map(|column| column.rows.len())
         .sum();
-    let scroll = scroll_offset(selected_flat.unwrap_or(0), visible, total);
+    // Смещение берётся из состояния и подтягивается к курсору той же функцией, что и при движении.
+    //
+    // Хранится оно в состоянии, потому что «окно стоит, пока курсор внутри» — свойство состояния, а
+    // не кадра. Но кадр обязан показать курсор, даже если состояние отстало: первый шаг может
+    // случиться до первого кадра, когда окно ещё нечем измерять, а окно изменило размер — предел
+    // стал меньше сохранённого. Подтягивание здесь не прибивает курсор к строке (это делала прежняя
+    // формула `курсор − запас`): оно двигает окно только когда курсор вышел за границу с запасом.
+    let pane = Pane {
+        rows: visible,
+        max: total.saturating_sub(visible),
+    };
+    let scroll = app::keep_visible(
+        selected_flat.unwrap_or(0),
+        app.state.list_scroll.min(pane.max),
+        pane,
+    );
+    hits.list = pane;
     // Строки экрана: первая — под рамкой (1) и шапкой таблицы (1), дальше по строке на узел.
     // Плоский индекс переводится в пару «колонка, строка» той же нумерацией, что у `offset` выше,
     // иначе клик открывал бы соседа из другой колонки.
@@ -1351,6 +1397,7 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         area,
         &mut table_state,
     );
+    draw_scrollbar(frame, theme, area, hits.list, scroll);
     hits
 }
 
@@ -1405,7 +1452,35 @@ fn draw_kanban(
         // В колонке на узел приходится ДВЕ строки (адрес и название), поэтому влезает вдвое
         // меньше узлов, чем строк по высоте; две строки при этом заняты рамкой.
         let visible = (usize::from(chunks[column_index].height.saturating_sub(2)) / 2).max(1);
-        let scroll = scroll_offset(app.state.row, visible, column.rows.len());
+        let max = column.rows.len().saturating_sub(visible);
+        let pane = Pane { rows: visible, max };
+        let selected = if column_index == app.state.column {
+            app.state.row
+        } else {
+            // Колонка не под курсором — её окно не притягивается к чужой строке, а только
+            // зажимается пределом: иначе переключение колонки дёргало бы соседние.
+            app.state
+                .column_scroll
+                .get(column_index)
+                .copied()
+                .unwrap_or(0)
+                .min(max)
+        };
+        let scroll = if column_index == app.state.column {
+            app::keep_visible(
+                selected,
+                app.state
+                    .column_scroll
+                    .get(column_index)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(max),
+                pane,
+            )
+        } else {
+            selected
+        };
+        hits.columns.push(pane);
         // Вся колонка — попадание «колонка»: клик ниже последней карточки ставит на неё курсор.
         // Карточки добавляются следом, поэтому клик по ним попадает в карточку, а не в колонку.
         hits.add(chunks[column_index], Hit::Column(column_index));
@@ -1477,6 +1552,13 @@ fn draw_kanban(
             ),
             chunks[column_index],
         );
+        draw_scrollbar(
+            frame,
+            theme,
+            chunks[column_index],
+            hits.columns[column_index],
+            scroll,
+        );
     }
 
     hits.absorb(draw_detail(frame, app, detail_area));
@@ -1545,32 +1627,6 @@ fn draw_detail(
     hits
 }
 
-/// Смещение прокрутки, при котором выбранная строка видна.
-///
-/// Правило простое: пока курсор влезает, список не двигается (иначе он «дёргается» на каждом
-/// шаге); как только он уходит за нижний край, прокрутка держит его последней видимой строкой.
-/// Отдельная функция, потому что проверяется арифметикой, а не глазами на экране.
-///
-/// Сверху запас не делается осознанно: `ratatui::Table::offset` двигает окно вниз и возвращает
-/// его к нулю, когда курсор возвращается — контекст над строкой появляется сам, без второго
-/// правила в коде.
-fn scroll_offset(selected: usize, visible: usize, total: usize) -> usize {
-    let visible = visible.max(1);
-    // Ниже курсора остаётся запас, и пока он есть, окно не двигается. Без запаса последняя
-    // видимая строка — это и есть курсор: видно ровно одну следующую, и решение «ехать дальше»
-    // принимается вслепую. С запасом видно четыре следующих — столько же, сколько помещается
-    // над курсором при чтении вверх.
-    //
-    // Запас ограничен половиной окна: в панели на три строки «четыре снизу» не оставили бы
-    // места самому списку.
-    let margin = SCROLL_MARGIN.min(visible.saturating_sub(1) / 2);
-    let above = visible - 1 - margin;
-    let wanted = selected.saturating_sub(above);
-    // Предел — по числу строк, а не по курсору: иначе короткий список уехал бы вверх и
-    // последние строки оказались бы под пустотой.
-    wanted.min(total.saturating_sub(visible))
-}
-
 /// Обратный перевод: плоский номер → колонка и строка в ней.
 ///
 /// Нужен мыши: кадр знает, на какой высоте нарисована строка, а экран хранит курсор парой
@@ -1611,6 +1667,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     /// Кадр действительно содержит доску: ключ проекта, шапку и строку узла.
     ///
@@ -2381,45 +2438,6 @@ mod tests {
         }
     }
 
-    /// Смещение прокрутки: пока курсор влезает — ноль, дальше держим его последней видимой
-    /// строкой.
-    #[test]
-    fn the_scroll_keeps_the_cursor_visible() {
-        // Курсор среди первых видимых строк — список не двигается.
-        assert_eq!(scroll_offset(0, 10, 40), 0);
-        assert_eq!(scroll_offset(5, 10, 40), 0);
-        // Пока ниже курсора есть запас, окно стоит: на десятой строке курсор ещё не у низа.
-        assert_eq!(
-            scroll_offset(5, 10, 40),
-            0,
-            "запас снизу ещё не израсходован"
-        );
-        // Окно двигается, когда ниже курсора осталось ровно четыре строки: 10 - 1 - 4 = 5.
-        assert_eq!(scroll_offset(6, 10, 40), 1);
-        assert_eq!(scroll_offset(25, 10, 40), 20);
-        // Курсор всегда в пяти строках от верха окна — значит под ним четыре.
-        for selected in 5..30 {
-            let offset = scroll_offset(selected, 10, 40);
-            assert_eq!(
-                selected - offset,
-                5,
-                "на строке {selected} под курсором не четыре строки"
-            );
-        }
-        // Список короче окна не прокручивается вовсе: иначе последние строки уехали бы вверх,
-        // а под ними осталась пустота.
-        assert_eq!(scroll_offset(8, 10, 9), 0);
-        // Конец списка: окно упирается в последнюю строку, запас снизу не больше остатка.
-        assert_eq!(scroll_offset(39, 10, 40), 30);
-        // Вырожденные случаи: одна видимая строка и нулевая высота не дают деления на ноль.
-        assert_eq!(scroll_offset(5, 1, 40), 5);
-        assert_eq!(scroll_offset(5, 0, 40), 5);
-        // В узком окне запас урезается до половины: на трёх строках он не съедает список.
-        assert_eq!(scroll_offset(3, 3, 40), 2);
-        // На двух строках запас не помещается вовсе: курсор упирается в нижнюю, как раньше.
-        assert_eq!(scroll_offset(3, 2, 40), 2);
-    }
-
     /// Длинный список: прокрутка реально применяется, и выбранная строка попадает в кадр.
     ///
     /// Проверяется по буферу, а не по числу: ошибка здесь не ломает ни модель, ни сборку — она
@@ -2450,9 +2468,15 @@ mod tests {
             done: 0,
             incomplete: 0,
         });
-        app.state.row = 35;
+        // Курсор двигается ДВИЖЕНИЕМ, а не присваиванием: окно теперь состояние, и оно следует за
+        // шагом. Присвоение `state.row` его не тронуло бы — и это правильное поведение, не дефект.
+        let down = || Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        for _ in 0..35 {
+            app.step(down());
+        }
+        assert_eq!(app.state.row, 35);
 
-        // Кадр на двенадцать строк: под таблицу остаётся девять — последняя видимая это 9-я.
+        // Кадр на четырнадцать строк: под таблицу остаётся одиннадцать.
         let mut terminal = Terminal::new(TestBackend::new(ONCE_WIDTH, 14)).expect("terminal");
         terminal
             .draw(|frame| {
@@ -2477,7 +2501,11 @@ mod tests {
         );
 
         // Курсор вернулся в начало — окно тоже.
-        app.state.row = 0;
+        let up = || Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        for _ in 0..35 {
+            app.step(up());
+        }
+        assert_eq!(app.state.row, 0);
         let mut terminal = Terminal::new(TestBackend::new(ONCE_WIDTH, 14)).expect("terminal");
         terminal
             .draw(|frame| {
@@ -2495,6 +2523,67 @@ mod tests {
         assert!(
             text.contains("LONG-1 "),
             "список не вернулся к началу:\n{text}"
+        );
+    }
+
+    /// Полоса прокрутки появляется только тогда, когда содержимое не влезло.
+    ///
+    /// Полоса на коротком списке хуже отсутствующей: она обещает движение, которого нет, и человек
+    /// ищет, что упустил. Поэтому проверяются оба случая — с чем прокручивать и без.
+    #[test]
+    fn the_scrollbar_appears_only_when_there_is_what_to_scroll() {
+        let board = |count: usize| overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count,
+                rows: (1..=count)
+                    .map(|number| overview::BoardRow {
+                        dot_id: format!("DEMO-{number}"),
+                        title: format!("задача {number}"),
+                        priority: "medium".to_string(),
+                        due_date: None,
+                        days_overdue: 0,
+                        lease_holder: None,
+                        progress: "0%".to_string(),
+                    })
+                    .collect(),
+            }],
+            overdue: 0,
+            leased: 0,
+            open: count,
+            done: 0,
+            incomplete: 0,
+        };
+
+        let draw_frame = |app: &app::App| {
+            let mut terminal = Terminal::new(TestBackend::new(140, 14)).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    draw(frame, app);
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            let mut text = String::new();
+            for y in 0..buffer.area().height {
+                for x in 0..140 {
+                    text.push_str(buffer[(x, y)].symbol());
+                }
+                text.push('\n');
+            }
+            text
+        };
+
+        let long = draw_frame(&app::App::new(board(40)));
+        assert!(
+            long.contains('┃'),
+            "длинный список без полосы прокрутки:\n{long}"
+        );
+
+        let short = draw_frame(&app::App::new(board(3)));
+        assert!(
+            !short.contains('┃'),
+            "короткий список не должен обещать прокрутку:\n{short}"
         );
     }
 

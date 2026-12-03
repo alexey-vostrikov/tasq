@@ -18,6 +18,7 @@ use ratatui::crossterm::event::{
 };
 
 use super::actions;
+use super::hits;
 use super::model::{self, Intent, Key, Mode, Outcome, State};
 use crate::lease::Outcome as LeaseOutcome;
 use crate::overview;
@@ -551,6 +552,17 @@ impl App {
     /// десяток строк, и это читается как дёрганый скролл. Ресайз окна — повод перерисовать,
     /// а не сообщение об ошибке.
     pub fn step(&mut self, event: Event) -> Outcome {
+        let outcome = self.handle(event);
+        // Окно двигается ПОСЛЕ того, как курсор сдвинулся, и только если сдвинулся: расчёт
+        // «пора прокручивать» без изменения курсора — работа впустую на каждом кадре.
+        if outcome == Outcome::Redraw {
+            self.follow_cursor();
+        }
+        outcome
+    }
+
+    /// Разбор события без побочного действия «подтянуть окно за курсором».
+    fn handle(&mut self, event: Event) -> Outcome {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Press => Outcome::Ignored,
             Event::Key(key) => match key_of(key) {
@@ -599,6 +611,40 @@ impl App {
     pub fn clamp_panels(&mut self) {
         self.state.sidebar_scroll = self.state.sidebar_scroll.min(self.hits.sidebar.max);
         self.state.detail_scroll = self.state.detail_scroll.min(self.hits.detail.max);
+    }
+
+    /// Сдвигает окно за курсором: окно стоит, пока курсор внутри, и едет только у границы с запасом.
+    ///
+    /// Прежнее правило вычисляло смещение из курсора каждый кадр (`курсор − запас`) — курсор был
+    /// прибит к одной строке от верха окна, и подняться по списку было нельзя: список «ехал» вместе
+    /// с курсором, а сверху оставались невидимые строки. Это правило — обратное: смещение хранится,
+    /// и меняется только когда курсор выходит за границу, оставляя запас между ним и краем.
+    ///
+    /// Размеры берутся из прошлого кадра (`hits`): высоту окна и длину списка знает только
+    /// отрисовка, а модель кадра не видит. Кадр ещё не рисовался — двигать нечего, и смещение
+    /// остаётся нулём, что и верно для пустого экрана.
+    pub fn follow_cursor(&mut self) {
+        let pane = self.hits.list;
+        if pane.rows > 0 {
+            let selected: usize = self
+                .state
+                .rows
+                .iter()
+                .take(self.state.column)
+                .sum::<usize>()
+                + self.state.row;
+            self.state.list_scroll = keep_visible(selected, self.state.list_scroll, pane);
+        }
+        if let Some(pane) = self.hits.columns.get(self.state.column).copied()
+            && pane.rows > 0
+        {
+            if self.state.column_scroll.len() <= self.state.column {
+                self.state.column_scroll.resize(self.state.column + 1, 0);
+            }
+            let current = self.state.column_scroll[self.state.column];
+            self.state.column_scroll[self.state.column] =
+                keep_visible(self.state.row, current, pane);
+        }
     }
 
     /// Прокрутка панели: `task` — текст задачи под канбаном, иначе сведения об узле справа.
@@ -1219,6 +1265,27 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
         KeyCode::Home => Some(Key::Home),
         _ => None,
     }
+}
+
+/// Куда поставить окно, чтобы курсор в него попал, — с запасом до края.
+///
+/// Запас (`SCROLL_MARGIN`) не даёт курсору прилипнуть к рамке: без него видно ровно одну строку
+/// впереди, и решение «ехать дальше» принимается вслепую. Запас ограничен половиной окна — в
+/// панели на три строки «четыре снизу» не оставили бы места самому списку.
+pub fn keep_visible(selected: usize, offset: usize, pane: hits::Pane) -> usize {
+    let rows = pane.rows.max(1);
+    let margin = model::SCROLL_MARGIN.min(rows.saturating_sub(1) / 2);
+    let mut offset = offset.min(pane.max);
+    // Курсор выше видимой части (с запасом) — окно поднимается ровно настолько, чтобы запас
+    // восстановился. Ниже — симметрично.
+    if selected < offset + margin {
+        offset = selected.saturating_sub(margin);
+    }
+    let above = rows - 1 - margin;
+    if selected > offset + above {
+        offset = selected.saturating_sub(above);
+    }
+    offset.min(pane.max)
 }
 
 #[cfg(test)]
@@ -2403,6 +2470,52 @@ mod tests {
         )
         .expect("description");
         (conn, project)
+    }
+
+    /// Окно стоит, пока курсор внутри него, и двигается только у границы с запасом.
+    ///
+    /// Прежнее правило вычисляло смещение из курсора каждый кадр, и курсор всегда оказывался на
+    /// одной и той же строке от верха — подняться по списку было нельзя.
+    #[test]
+    fn the_window_holds_still_while_the_cursor_is_inside() {
+        let pane = super::hits::Pane { rows: 10, max: 30 };
+        // Окно из десяти строк, запас 4: верхняя граница — курсор на пятой строке (индекс 4),
+        // нижняя — на вкладке 5 от верха окна, то есть индекс `offset + 5`.
+        // Курсор внутри окна — смещение не меняется.
+        assert_eq!(super::keep_visible(0, 0, pane), 0);
+        assert_eq!(
+            super::keep_visible(2, 0, pane),
+            0,
+            "курсор внутри — окно стоит"
+        );
+        assert_eq!(
+            super::keep_visible(5, 0, pane),
+            0,
+            "ровно на нижней границе окно ещё стоит"
+        );
+        // Ниже границы — окно едет, оставляя четыре строки под курсором.
+        assert_eq!(super::keep_visible(8, 0, pane), 3);
+        assert_eq!(super::keep_visible(30, 0, pane), 25, "предел соблюдён");
+        // Вверх: пока курсор не выше пятой строки окна, окно стоит; выше — поднимается.
+        assert_eq!(super::keep_visible(1, 4, pane), 0);
+        assert_eq!(
+            super::keep_visible(1, 6, pane),
+            0,
+            "при смещении 6 курсор на седьмой строке окна — окно стоит"
+        );
+        assert_eq!(
+            super::keep_visible(4, 6, pane),
+            0,
+            "курсор на пятой строке окна — предельное положение без движения"
+        );
+    }
+
+    /// Короткий список не прокручивается: окно всегда в начале.
+    #[test]
+    fn a_short_list_never_scrolls() {
+        let pane = super::hits::Pane { rows: 20, max: 0 };
+        assert_eq!(super::keep_visible(0, 0, pane), 0);
+        assert_eq!(super::keep_visible(19, 0, pane), 0);
     }
 
     /// Колесо над панелью листает панель, а не курсор доски.
