@@ -421,6 +421,17 @@ pub fn serve_http(
     addr: &str,
 ) -> Result<()> {
     let (mut server, _flusher) = startup(cwd, db, profile, project_key, flush)?;
+    // Порт держит процесс, а не программа: `exec` его сохраняет, поэтому обновление не рвёт
+    // соединения клиентов.
+    let mut registration = crate::runtime::Registration::start(
+        crate::runtime::Registry::default(),
+        crate::runtime::Role::Serve,
+        false,
+    );
+    if let Some(key) = server.project_key() {
+        registration.note_project(key);
+    }
+    let _reload = crate::runtime::watch_reload(registration.entry().restarts);
     http::serve(&mut server, addr)
 }
 
@@ -432,6 +443,19 @@ pub fn serve(
     flush: Option<Duration>,
 ) -> Result<usize> {
     let mut server = Server::open(cwd, db, profile, project_key)?;
+
+    // Запись о себе и сторож `SIGUSR2`: `tasq bin_up` находит сервер по ней и по `/proc`, а сторож
+    // заменяет образ, сохраняя `stdin`/`stdout`. Без этого MCP после обновления продолжает
+    // отвечать старым кодом — ровно так однажды сутки отвечал удалённый бинарь.
+    let mut registration = crate::runtime::Registration::start(
+        crate::runtime::Registry::default(),
+        crate::runtime::Role::Mcp,
+        false,
+    );
+    if let Some(key) = server.project_key() {
+        registration.note_project(key);
+    }
+    let _reload = crate::runtime::watch_reload(registration.entry().restarts);
 
     // Сброс журнала по времени: пока сервер жив, данные не должны висеть в кэше
     // страниц дольше интервала, иначе отключение питания съест не «последнюю секунду»,

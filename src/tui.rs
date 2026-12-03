@@ -88,7 +88,21 @@ pub fn run(
     color: bool,
     stats: bool,
 ) -> Result<()> {
-    let mut app = build(conn, start, theme)?;
+    // Место прошлой сессии: файл кладёт прежний процесс перед `exec`, а путь — в окружении.
+    // Проект и тема берутся из него, а не из аргументов: после обновления человек ждёт увидеть
+    // ту же доску, а не ту, что была в командной строке при первом запуске.
+    let resume = crate::runtime::ScreenState::from_env()
+        .and_then(|path| crate::runtime::ScreenState::read(&path));
+    let start_key = resume.as_ref().map(|state| state.project.clone());
+    let theme_name = resume.as_ref().and_then(|state| state.theme.clone());
+    let mut app = build(
+        conn,
+        start_key.as_deref().or(start),
+        theme_name.as_deref().or(theme),
+    )?;
+    if let Some(state) = &resume {
+        app.restore(conn, state)?;
+    }
 
     if once {
         // Ширина берётся у терминала, если он есть: `--once` чаще печатают руками, чем в лог, и
@@ -113,12 +127,44 @@ pub fn run(
         restore_terminal();
         chained(info);
     }));
-    let outcome = event_loop(std::io::stdout(), conn, &mut app, stats);
+    let outcome = event_loop(std::io::stdout(), conn, &mut app, stats, resume.is_some());
     // Обработчик снимается при обычном выходе: иначе он остался бы висеть на процесс, который
     // дальше живёт своей жизнью (MCP-сервер, тесты в одном бинаре).
     let _ = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| previous(info)));
-    outcome
+
+    match outcome? {
+        Finish::Quit => Ok(()),
+        Finish::Reload { restarts } => {
+            // Терминал к этому моменту уже возвращён сторожем: `exec` не запускает деструкторы,
+            // поэтому снимать состояние экрана позже было бы нечем.
+            let state = app.snapshot();
+            let registry = crate::runtime::Registry::default();
+            let resume_file = state.save(&registry);
+            let Some(binary) = crate::runtime::replacement() else {
+                return Err(crate::error::Error::ReloadFailed {
+                    reason: "файл бинаря исчез между проверкой и перезапуском".to_string(),
+                });
+            };
+            // Ошибка `exec` означает, что образа мы не заменили и терминал уже вернули: вернуться
+            // к рисованию нельзя, поэтому отказ громкий и с кодом, а не тихий выход.
+            let error = crate::runtime::exec_new(&binary, resume_file.as_deref(), restarts);
+            Err(crate::error::Error::ReloadFailed {
+                reason: format!("{}: {error}", binary.display()),
+            })
+        }
+    }
+}
+
+/// Чем кончился цикл экрана.
+///
+/// Отдельный тип, а не `bool`: выход и перезапуск — разные последствия, и «перезапуститься»
+/// значит вернуть терминал, сохранить место и вызвать `exec`, а не просто уйти.
+enum Finish {
+    /// Обычный выход: `q`, сигнал завершения, конец ввода.
+    Quit,
+    /// `SIGUSR2` и на диске новый бинарь: перезапуститься, сохранив место.
+    Reload { restarts: u32 },
 }
 
 /// Собирает экран: список проектов, доска активного, виды узлов.
@@ -169,7 +215,14 @@ fn build(conn: &Connection, start: Option<&str>, theme: Option<&str>) -> Result<
 }
 
 /// Цикл: кадр → событие → решение. Тело решения в `App::step`, здесь только ввод-вывод.
-fn event_loop<W>(mut out: W, conn: &mut Connection, app: &mut app::App, stats: bool) -> Result<()>
+fn event_loop<W>(
+    mut out: W,
+    conn: &mut Connection,
+    app: &mut app::App,
+    stats: bool,
+    // Восстановлено ли место прошлой сессии: попадает в реестр для отчёта `bin_up`.
+    resumed: bool,
+) -> Result<Finish>
 where
     W: std::io::Write,
 {
@@ -197,12 +250,20 @@ where
     // ожидании письма — ни опроса терминала, ни опроса базы по таймеру.
     let inbox = crate::wake::Inbox::start(crate::wake::database_path(conn).as_deref())?;
 
+    // Запись о себе для `tasq bin_up`: pid, версия, проект и вид. Живёт ровно столько, сколько
+    // живёт экран, — на ней и построен отчёт о том, кого удалось перезапустить.
+    let mut registration = crate::runtime::Registration::start(
+        crate::runtime::Registry::default(),
+        crate::runtime::Role::Tui,
+        resumed,
+    );
+
     // Нужен ли кадр. Поднимается письмом (нажатие, изменение в базе) и опускается после
     // отрисовки; без повода кадр обновляется раз в `REDRAW_EVERY` — только ради времени.
     let mut redraw = true;
     let mut clock = std::time::Instant::now();
 
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Finish> {
         loop {
             if redraw || clock.elapsed() >= REDRAW_EVERY {
                 // Карта попаданий строится там же, где кадр: отрисовка — единственное место,
@@ -210,6 +271,15 @@ where
                 let mut hits = Hits::default();
                 terminal.draw(|frame| hits = draw(frame, app))?;
                 app.hits = hits;
+                // Что показано — в реестр: `bin_up` читает это, чтобы сказать, какое место
+                // сохранилось. Запись дешёвая: переписывается только при смене проекта или вида.
+                registration.note_view(
+                    app.project_key(),
+                    match app.state.view {
+                        crate::tui::model::View::List => "list",
+                        crate::tui::model::View::Kanban => "kanban",
+                    },
+                );
                 // Пределы прокрутки уменьшились — окно могло стать выше, узел сменился, текст
                 // стал короче. Прокрутка подтягивается к новому пределу здесь, а не в момент
                 // нажатия: иначе первый же кадр после ресайза показал бы пустую панель.
@@ -221,7 +291,23 @@ where
             // снимается здесь, а не в обработчике, потому что обработчик сигнала не имеет права
             // ни печатать, ни брать блокировки.
             if signals.received() {
-                break;
+                return Ok(Finish::Quit);
+            }
+            // `tasq bin_up` просит перезапуститься. Если файл на диске тот же — не делаем ничего и
+            // говорим об этом одной строкой: `exec` ради того же самого образа только сбросил бы
+            // экран человеку, который ничего не менял.
+            if signals.reload_requested() {
+                match crate::runtime::replacement() {
+                    None => {
+                        app.info("бинарь не изменён: уже новый");
+                        redraw = true;
+                    }
+                    Some(_) => {
+                        return Ok(Finish::Reload {
+                            restarts: registration.entry().restarts.saturating_add(1),
+                        });
+                    }
+                }
             }
 
             let mail = inbox.wait(TICK);
@@ -264,7 +350,7 @@ where
                     app.stats = watch.stats();
                 }
                 crate::wake::Mail::Input(event) => match app.step(event) {
-                    model::Outcome::Quit => break,
+                    model::Outcome::Quit => return Ok(Finish::Quit),
                     // `Act` — просьба модели. Здесь она превращается в вызов библиотеки: экран
                     // не знает, что такое аренда, он знает, что человек нажал `c`.
                     model::Outcome::Act(intent) => {
@@ -288,7 +374,6 @@ where
                 },
             }
         }
-        Ok(())
     })();
 
     // Восстановление терминала идёт через сторожа, а не отдельным вызовом: так оно случается и
@@ -388,6 +473,9 @@ impl Drop for ScreenGuard {
 /// сигнале нет, `Drop` не вызывается, и человеку приходилось бы спасать сессию `reset`.
 struct SignalWatch {
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Отдельный флаг для `SIGUSR2`: перезапуск — не выход, и смешивать их значило бы гасить
+    /// экран тогда, когда просили только обновиться.
+    reload: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ids: Vec<signal_hook::SigId>,
 }
 
@@ -397,6 +485,7 @@ impl SignalWatch {
         use std::sync::atomic::AtomicBool;
 
         let flag = Arc::new(AtomicBool::new(false));
+        let reload = Arc::new(AtomicBool::new(false));
         let mut ids = Vec::new();
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -409,11 +498,25 @@ impl SignalWatch {
                 ids.push(id);
             }
         }
-        Self { flag, ids }
+        // `SIGUSR2` — просьба перезапуститься на новый бинарь (`tasq bin_up`). Тот же приём с
+        // флагом: сам обработчик только поднимает бит.
+        if let Ok(id) =
+            signal_hook::flag::register(signal_hook::consts::SIGUSR2, Arc::clone(&reload))
+        {
+            ids.push(id);
+        }
+        Self { flag, reload, ids }
     }
 
     fn received(&self) -> bool {
         self.flag.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Просят перезапуститься. Флаг снимается сразу: сигнал обработан, и второй `exec` по тому же
+    /// флагу не должен случиться.
+    fn reload_requested(&self) -> bool {
+        self.reload
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     fn remove(self) {

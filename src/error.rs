@@ -270,6 +270,13 @@ pub enum Error {
     #[error("no terminal to draw on: {reason}")]
     NoTerminal { reason: String },
 
+    /// Перезапуск на новый бинарь не состоялся: `exec` отказал.
+    ///
+    /// Отдельный код, а не `IO_ERROR`: для человека это не «ошибка ввода-вывода», а «обновление не
+    /// применилось», и действие другое — проверить файл бинаря, а не диск.
+    #[error("reload failed: {reason}")]
+    ReloadFailed { reason: String },
+
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -293,6 +300,7 @@ impl Error {
             Error::LastProject(_) => "LAST_PROJECT",
             Error::InvalidKey(_) => "INVALID_KEY",
             Error::InvalidRef(_) => "INVALID_REF",
+            Error::ReloadFailed { .. } => "RELOAD_FAILED",
             Error::NodeNotFound(_) => "NODE_NOT_FOUND",
             Error::AmbiguousId(_, _) => "AMBIGUOUS_ID",
             Error::InvalidTransition { .. } => "INVALID_TRANSITION",
@@ -358,6 +366,9 @@ impl Error {
             Error::ProjectRequired { .. } => {
                 "name the project you work on: --project KEY / TASQ_PROJECT in the CLI, \
                  project_select or the `project` argument in MCP; `tasq list projects` lists the keys"
+            }
+            Error::ReloadFailed { .. } => {
+                "check that the new binary exists and is executable, then restart by hand"
             }
             Error::SchemaTooNew { .. } => "upgrade the tasq binary; downgrades are not supported",
             Error::SchemaOutdated { .. } => {

@@ -532,6 +532,74 @@ impl App {
         false
     }
 
+    /// Возвращает экран в то место, где человек его оставил при перезапуске.
+    ///
+    /// Порядок важен: сначала фильтр (он меняет состав доски), потом перечитывание, потом курсор по
+    /// АДРЕСУ узла, потом прокрутки. Обратный порядок поставил бы курсор на номер строки, которой в
+    /// отфильтрованной доске уже нет, — и человек после обновления оказался бы на чужой задаче.
+    pub fn restore(
+        &mut self,
+        conn: &rusqlite::Connection,
+        state: &crate::runtime::ScreenState,
+    ) -> crate::Result<()> {
+        self.board_filter.hide_done = state.hide_done;
+        self.board_filter.show_archived = state.show_archived;
+        self.board_filter.branch = state.branch.clone();
+        if state.view == "kanban" {
+            self.state.view = model::View::Kanban;
+        } else if state.view == "list" {
+            self.state.view = model::View::List;
+        }
+        let Some(project) = self.project.clone() else {
+            return Ok(());
+        };
+        self.refresh(conn, &project)?;
+        if let Some(node) = &state.node {
+            self.select_by_id(node);
+        }
+        self.state.list_scroll = state.list_scroll;
+        self.state.card_scroll = state.card_scroll;
+        self.state.detail_scroll = state.detail_scroll;
+        self.state.column_scroll = state.column_scroll.clone();
+        // Открытую карточку возвращаем только если узел действительно нашёлся: иначе карточка
+        // показала бы пустоту, а `Esc` из неё — это лишнее движение вслепую.
+        self.state.mode = if state.mode == "node" && self.selected().is_some() {
+            model::Mode::Node
+        } else {
+            model::Mode::Board
+        };
+        Ok(())
+    }
+
+    /// Снимок того, что человек видит сейчас: его и отдаём новому процессу при перезапуске.
+    ///
+    /// Экраны с вводом (форма, поиск, подтверждение) снимаются как доска: восстанавливать
+    /// полунабранную строку на новом процессе — значит делать вид, что ввод не прерывался.
+    pub fn snapshot(&self) -> crate::runtime::ScreenState {
+        let node = self.selected().map(|row| row.dot_id.clone());
+        crate::runtime::ScreenState {
+            project: self.project_key().to_string(),
+            view: match self.state.view {
+                model::View::List => "list".to_string(),
+                model::View::Kanban => "kanban".to_string(),
+            },
+            mode: match self.state.mode {
+                model::Mode::Node => "node".to_string(),
+                _ => "board".to_string(),
+            },
+            node,
+            hide_done: self.board_filter.hide_done,
+            show_archived: self.board_filter.show_archived,
+            branch: self.board_filter.branch.clone(),
+            theme: Some(self.theme.name.to_string()),
+            list_scroll: self.state.list_scroll,
+            card_scroll: self.state.card_scroll,
+            detail_scroll: self.state.detail_scroll,
+            column_scroll: self.state.column_scroll.clone(),
+            restarts: 0,
+        }
+    }
+
     /// Строка под курсором, если она есть.
     pub fn selected(&self) -> Option<&overview::BoardRow> {
         self.board

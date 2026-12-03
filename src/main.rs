@@ -19,6 +19,7 @@ use tasq::metrics;
 use tasq::node::{self, Filter, NewNode, Node, Patch};
 use tasq::project::{self, Project};
 use tasq::resource;
+use tasq::runtime;
 use tasq::session;
 use tasq::status::{Kind, Status};
 use tasq::tui;
@@ -581,6 +582,21 @@ enum Command {
         #[arg(long)]
         stats: bool,
     },
+    /// Restart every running `tasq` of this user on the installed binary
+    ///
+    /// Экран и MCP-сервер держат в памяти свой образ: после `make install` они продолжают
+    /// работать старым кодом, и об этом легко забыть — именно так MCP отвечал старым поведением
+    /// сутки. Команда находит свои процессы, шлёт им `SIGUSR2` и показывает, кто перезапустился,
+    /// с какой версии на какую и сохранил ли место (у экрана — проект, вид и курсор).
+    ///
+    /// Процесс, который уже работает на установленном файле, не трогается: перезапуск ради того
+    /// же образа сбросил бы человеку экран без причины, и в отчёте он отмечен «уже новый».
+    #[command(name = "bin_up")]
+    BinUp {
+        /// How long to wait for each process to answer, in milliseconds
+        #[arg(long, value_name = "MS", default_value_t = 3000)]
+        wait_ms: u64,
+    },
     /// Run the MCP server over stdio
     Mcp {
         /// Tool profile: full | agent | read-only | migration
@@ -709,6 +725,7 @@ impl Command {
             Command::Import { .. } => "import",
             Command::Load { .. } => "load",
             Command::Tui { .. } => "tui",
+            Command::BinUp { .. } => "bin_up",
             Command::Mcp { .. } => "mcp",
             Command::Create { .. } => "create",
             Command::List { .. } => "list",
@@ -1637,6 +1654,27 @@ fn run(cli: &Cli) -> Result<ExitCode> {
 
     // `completions` тоже не нуждается в базе: дополнение настраивают один раз на машине,
     // в том числе до `tasq init`, а скрипт собирается из описания CLI (clap), не из данных.
+    // `bin_up` про процессы, а не про задачи: базу проекта она не открывает, и запускать её
+    // можно где угодно — как раз в тот момент, когда в текущем каталоге базы нет.
+    if let Command::BinUp { wait_ms } = &cli.command {
+        let report = runtime::upgrade(
+            &runtime::Registry::default(),
+            std::time::Duration::from_millis(*wait_ms),
+        );
+        if cli.json {
+            print_json(&report);
+        } else {
+            println!("{}", report.text());
+        }
+        // Ненулевой код, если хоть один процесс не поднялся: «обновилось не всё» — это отказ, и
+        // скрипт, который ждёт обновления, обязан его увидеть.
+        return Ok(if report.failed() == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+
     if let Command::Completions { shell, out } = &cli.command {
         return run_completions(*shell, out.as_deref());
     }
@@ -3877,6 +3915,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
 
         Command::Connect { .. } => unreachable!("обработан до открытия базы"),
         Command::Docs { .. } => unreachable!("обработан до открытия базы"),
+        Command::BinUp { .. } => unreachable!("обработан до открытия базы"),
         Command::Completions { .. } => unreachable!("обработан до открытия базы"),
 
         Command::Serve { http, profile } => {

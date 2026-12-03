@@ -3,7 +3,7 @@
 Файл сгенерирован командой `tasq docs`; править его руками бессмысленно — гейт `tasq docs --check` в CI падает, если содержимое разошлось с бинарём.
 
 ```
-tasq 0.11.7
+tasq 0.12.0
 Local-first task tracker for AI agents
 ```
 
@@ -744,6 +744,24 @@ tasq tui [ОПЦИИ]
 | `--theme` | `NAME` | — | Colour theme: default, default-light, gruvbox, gruvbox-light, nord, nord-light |
 | `--color` | — | — | With --once: print the frame with ANSI colours (the width follows the terminal) |
 | `--stats` | — | — | On exit: print how often the screen asked the database whether anything changed |
+
+## `bin_up`
+
+Restart every running `tasq` of this user on the installed binary
+
+Restart every running `tasq` of this user on the installed binary
+
+Экран и MCP-сервер держат в памяти свой образ: после `make install` они продолжают работать старым кодом, и об этом легко забыть — именно так MCP отвечал старым поведением сутки. Команда находит свои процессы, шлёт им `SIGUSR2` и показывает, кто перезапустился, с какой версии на какую и сохранил ли место (у экрана — проект, вид и курсор).
+
+Процесс, который уже работает на установленном файле, не трогается: перезапуск ради того же образа сбросил бы человеку экран без причины, и в отчёте он отмечен «уже новый».
+
+```
+tasq bin_up [ОПЦИИ]
+```
+
+| флаг | значение | по умолчанию | описание |
+| --- | --- | --- | --- |
+| `--wait-ms` | `MS` | `3000` | How long to wait for each process to answer, in milliseconds |
 
 ## `mcp`
 
