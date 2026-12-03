@@ -1085,6 +1085,13 @@ fn draw_sidebar(
         paragraph.scroll((offset_of(app.state.sidebar_scroll), 0)),
         area,
     );
+    draw_scrollbar(
+        frame,
+        theme,
+        area,
+        hits.sidebar,
+        usize::from(offset_of(app.state.sidebar_scroll)),
+    );
     hits
 }
 
@@ -1222,13 +1229,14 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
 }
 
 /// Доска списком: строка на узел.
-/// Полоса прокрутки у правой внутренней границы окна — только если прокручивать есть что.
+/// Полоса прокрутки на правой границе окна — только если прокручивать есть что.
 ///
 /// «Есть что» — это `max > 0`, то есть содержимое не влезло. Полоса на коротком списке хуже
 /// отсутствующей: она обещает движение, которого нет, и человек ищет, что он упустил.
 ///
-/// Столбец берётся внутри рамки (`width − 2`), а не поверх неё: рамка — граница панели, и полоса
-/// на ней читалась бы как часть оформления, а не как «здесь ещё текст».
+/// Полоса стоит НА линии рамки (`width − 1`), а не рядом с ней: рамка — это и есть граница окна,
+/// и полоса внутри читалась бы как ещё один столбец текста, отнимая место у содержимого.
+/// Поэтому трек рисуется символом рамки: где прокручивать нечего, линия остаётся прежней.
 fn draw_scrollbar(
     frame: &mut ratatui::Frame<'_>,
     theme: crate::tui::theme::Theme,
@@ -1236,11 +1244,11 @@ fn draw_scrollbar(
     pane: Pane,
     offset: usize,
 ) {
-    if pane.max == 0 || area.width < 3 || area.height < 3 {
+    if pane.max == 0 || area.width < 2 || area.height < 3 {
         return;
     }
     let track = ratatui::layout::Rect::new(
-        area.x + area.width - 2,
+        area.x + area.width - 1,
         area.y + 1,
         1,
         area.height.saturating_sub(2),
@@ -1623,6 +1631,13 @@ fn draw_detail(
     frame.render_widget(
         paragraph.scroll((offset_of(app.state.detail_scroll), 0)),
         area,
+    );
+    draw_scrollbar(
+        frame,
+        theme,
+        area,
+        hits.detail,
+        usize::from(offset_of(app.state.detail_scroll)),
     );
     hits
 }
@@ -2578,6 +2593,13 @@ mod tests {
         assert!(
             long.contains('┃'),
             "длинный список без полосы прокрутки:\n{long}"
+        );
+        // Полоса стоит на линии рамки, а не рядом с ней: каждый её символ — это тот же столбец,
+        // где была бы вертикальная линия. Иначе она отнимает столбец у содержимого.
+        assert_eq!(
+            long.matches('┃').count(),
+            long.matches("┃│").count(),
+            "полоса прокрутки не на границе окна:\n{long}"
         );
 
         let short = draw_frame(&app::App::new(board(3)));

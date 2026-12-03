@@ -79,6 +79,15 @@ impl Hits {
         if other.detail.rows > 0 {
             self.detail = other.detail;
         }
+        // Список и колонки — тоже измерения, и терялись они молча: кадр рисовал окно правильно,
+        // а модель измерений не получала и держала смещение нулём. Внешне это выглядело как
+        // возврат прежнего поведения — курсор прибит, окно едет за ним.
+        if other.list.rows > 0 {
+            self.list = other.list;
+        }
+        if !other.columns.is_empty() {
+            self.columns = other.columns.clone();
+        }
         self.items.extend(other.items);
     }
 
@@ -126,5 +135,33 @@ mod tests {
         hits.add(Rect::new(0, 0, 10, 0), Hit::Detail);
         assert!(hits.is_empty(), "пустая область стала попаданием");
         assert_eq!(hits.find(0, 0), None);
+    }
+
+    /// Измерения переезжают в склеенный кадр. Пропущенные здесь, они оставляют окно без высоты — и
+    /// оно перестаёт двигаться ровно потому, что панель нарисовали не там, где считали.
+    #[test]
+    fn absorbing_a_frame_keeps_the_measurements() {
+        let part = Hits {
+            list: Pane { rows: 11, max: 29 },
+            columns: vec![Pane { rows: 4, max: 6 }],
+            ..Hits::default()
+        };
+
+        let mut whole = Hits::default();
+        whole.absorb(part);
+
+        assert_eq!(whole.list, Pane { rows: 11, max: 29 });
+        assert_eq!(whole.columns, vec![Pane { rows: 4, max: 6 }]);
+    }
+
+    /// Кадр, где панель не нарисована, не затирает измерение другого кадра нулём.
+    #[test]
+    fn an_empty_part_does_not_erase_the_measurement() {
+        let mut whole = Hits {
+            list: Pane { rows: 11, max: 29 },
+            ..Hits::default()
+        };
+        whole.absorb(Hits::default());
+        assert_eq!(whole.list, Pane { rows: 11, max: 29 });
     }
 }

@@ -2510,6 +2510,68 @@ mod tests {
         );
     }
 
+    /// Стрелка вверх двигает КУРСОР, а окно стоит, пока курсор не дошёл до пятой строки.
+    ///
+    /// Это сторож на самый неприятный вид ошибки: окно следует за курсором каждый шаг, курсор
+    /// визуально замирает на одной строке, и «прокрутка» подменяет собой перемещение по списку.
+    /// Проверяется настоящим кадром: измерения окна пишет отрисовка, и без них движение окна нечем
+    /// посчитать.
+    #[test]
+    fn the_up_arrow_moves_the_cursor_and_not_the_window() {
+        let rows: Vec<crate::overview::BoardRow> = (1..=40)
+            .map(|n| crate::overview::BoardRow {
+                dot_id: format!("P-{n}"),
+                title: format!("задача {n}"),
+                priority: "medium".to_string(),
+                due_date: None,
+                days_overdue: 0,
+                lease_holder: None,
+                progress: "0%".to_string(),
+            })
+            .collect();
+        let mut app = App::new(crate::overview::Board {
+            project: "P".to_string(),
+            columns: vec![crate::overview::BoardColumn {
+                status: "todo".to_string(),
+                count: rows.len(),
+                rows,
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 40,
+            done: 0,
+            incomplete: 0,
+        });
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).expect("terminal");
+        let draw = |app: &mut App, terminal: &mut ratatui::Terminal<_>| {
+            terminal
+                .draw(|frame| {
+                    app.hits = crate::tui::draw(frame, app);
+                })
+                .expect("draw");
+        };
+        draw(&mut app, &mut terminal);
+
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        for _ in 0..20 {
+            app.step(key(KeyCode::Char('j')));
+            draw(&mut app, &mut terminal);
+        }
+        assert_eq!(app.state.row, 20);
+        let window = app.state.list_scroll;
+        assert!(window > 0, "окно должно было поехать вниз: {window}");
+
+        // Курсор ушёл с нижней границы, окно на месте: видно, что строка выше уже другая.
+        app.step(key(KeyCode::Up));
+        draw(&mut app, &mut terminal);
+        assert_eq!(app.state.row, 19);
+        assert_eq!(
+            app.state.list_scroll, window,
+            "окно поехало вместе с курсором — курсор остался на той же строке экрана"
+        );
+    }
+
     /// Короткий список не прокручивается: окно всегда в начале.
     #[test]
     fn a_short_list_never_scrolls() {
