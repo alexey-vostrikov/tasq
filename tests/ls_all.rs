@@ -281,3 +281,116 @@ fn json_across_projects_keeps_project_keys() {
         .expect("узел DEV");
     assert_eq!(dev["project_id"], 2);
 }
+
+/// Список без `--project` идёт деревом, а не уровнями: потомок сразу за своим родителем.
+///
+/// Сортировка `depth, path` ставит уровень за уровнем. На двух уровнях это незаметно — внутри
+/// проекта получается то же самое. Ломается на третьем: `1, 1.2, 1.1, 1.1.1` вместо
+/// `1, 1.1, 1.1.1, 1.2`. С отступами это читается как «задача потеряла родителя»: внук стоит под
+/// чужим узлом и последним в списке.
+#[test]
+fn the_list_without_a_selector_follows_the_tree() {
+    let dir = temp_dir("tree-order");
+    assert_eq!(run(&dir, &["init", "--key", "RRL"]).0, 0);
+    assert_eq!(run(&dir, &["--project", "RRL", "add", "Эпик"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["--project", "RRL", "add", "Задача", "--parent", "RRL-1"]
+        )
+        .0,
+        0
+    );
+    // Сосед задачи и внук под задачей: именно эта пара и обнажает порядок по глубине.
+    assert_eq!(
+        run(
+            &dir,
+            &["--project", "RRL", "add", "Сосед", "--parent", "RRL-1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["--project", "RRL", "add", "Внук", "--parent", "RRL-1.1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(run(&dir, &["create", "project", "DEV"]).0, 0);
+    assert_eq!(run(&dir, &["--project", "DEV", "add", "Эпик DEV"]).0, 0);
+
+    let (code, stdout, stderr) = run(&dir, &["ls", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let nodes: Vec<serde_json::Value> = serde_json::from_str(&stdout).expect("json");
+    let order: Vec<String> = nodes
+        .iter()
+        .filter_map(|node| node["dot_id"].as_str().map(str::to_string))
+        .collect();
+
+    let at = |dot: &str| {
+        order
+            .iter()
+            .position(|item| item == dot)
+            .unwrap_or_else(|| panic!("{dot} нет в списке: {order:?}"))
+    };
+    for (parent, child) in [
+        ("RRL-1", "RRL-1.1"),
+        ("RRL-1.1", "RRL-1.1.1"),
+        ("RRL-1.1.1", "RRL-1.2"),
+    ] {
+        assert_eq!(
+            at(child),
+            at(parent) + 1,
+            "{child} не сразу за {parent}: {order:?}"
+        );
+    }
+}
+
+/// Порядок внутри проекта числовой: `1.2` раньше `1.10`, а не наоборот.
+///
+/// Лексикографический порядок ставит `1.10` перед `1.2`, и в проекте с десятком задач подряд
+/// список начинает идти не по порядку номеров — это и есть «строки стоят не там».
+#[test]
+fn sibling_paths_sort_as_numbers() {
+    let dir = temp_dir("numeric-order");
+    assert_eq!(run(&dir, &["init", "--key", "NUM"]).0, 0);
+    assert_eq!(run(&dir, &["--project", "NUM", "add", "корень"]).0, 0);
+    for number in 1..=11 {
+        assert_eq!(
+            run(
+                &dir,
+                &[
+                    "--project",
+                    "NUM",
+                    "add",
+                    &format!("задача {number}"),
+                    "--parent",
+                    "NUM-1",
+                ],
+            )
+            .0,
+            0
+        );
+    }
+    let (code, stdout, stderr) = run(&dir, &["--project", "NUM", "ls", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let nodes: Vec<serde_json::Value> = serde_json::from_str(&stdout).expect("json");
+    let order: Vec<String> = nodes
+        .iter()
+        .filter_map(|node| node["dot_id"].as_str().map(str::to_string))
+        .collect();
+    let at_two = order
+        .iter()
+        .position(|dot| dot == "NUM-1.2")
+        .expect("NUM-1.2");
+    let at_ten = order
+        .iter()
+        .position(|dot| dot == "NUM-1.10")
+        .expect("NUM-1.10");
+    assert!(
+        at_two < at_ten,
+        "NUM-1.2 должен идти раньше NUM-1.10: {order:?}"
+    );
+}

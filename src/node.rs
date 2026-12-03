@@ -1475,7 +1475,11 @@ pub fn list_all(conn: &Connection, filter: &Filter<'_>) -> Result<Vec<Node>> {
             crate::status::not_terminal_sql("e.effective_status")
         ));
     }
-    sql.push_str(" ORDER BY pr.key, e.depth, e.path");
+    // Сортировка по пути, а не по глубине: `depth` ставит уровень за уровнем, и при выводе с
+    // отступами дети встают под последним корнем — читается так, будто задачи потеряли родителя.
+    // Порядок внутри пути добивается в коде (`path_sort_key`): лексикографически `1.10` идёт
+    // раньше `1.2`, а числовой порядок — наоборот.
+    sql.push_str(" ORDER BY pr.key");
 
     let mut stmt = conn.prepare(&sql)?;
     let mut nodes = stmt
@@ -1500,7 +1504,26 @@ pub fn list_all(conn: &Connection, filter: &Filter<'_>) -> Result<Vec<Node>> {
             Ok(node)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    // Порядок уже задан SQL (проект, затем путь); сортировка в коде не нужна.
+    // Проект уже упорядочен SQL, путь — здесь: `path_sort_key` сравнивает звенья как числа.
+    let keys: std::collections::HashMap<i64, String> = {
+        let mut map = std::collections::HashMap::new();
+        let mut stmt = conn.prepare("SELECT id, key FROM projects")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, key) = row?;
+            map.insert(id, key);
+        }
+        map
+    };
+    nodes.sort_by(|left, right| {
+        let left_key = keys.get(&left.project_id).cloned().unwrap_or_default();
+        let right_key = keys.get(&right.project_id).cloned().unwrap_or_default();
+        left_key
+            .cmp(&right_key)
+            .then_with(|| path_sort_key(&left.path).cmp(&path_sort_key(&right.path)))
+    });
     //
     // Вычисляемый `incomplete` — до отбора и обрезки, по карте на каждый проект из ответа:
     // отбор по этому состоянию (`ls --status incomplete`, `ls -n`) должен видеть его, а не
