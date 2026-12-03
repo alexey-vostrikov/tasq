@@ -259,7 +259,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         }
         Mode::Help => {
             return match key {
-                K::Esc | K::Char('q') | K::Char('?') | K::Enter => Some(I::Back),
+                K::Esc | K::Char('q') | K::Char('h') | K::Char('H') | K::Char('?') | K::Enter => {
+                    Some(I::Back)
+                }
                 _ => None,
             };
         }
@@ -289,11 +291,13 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
     match key {
         K::Char('j') | K::Down => Some(I::MoveDown),
         K::Char('k') | K::Up => Some(I::MoveUp),
-        K::Char('h') | K::Left => Some(I::ColumnLeft),
-        K::Char('l') | K::Right => Some(I::ColumnRight),
+        // Колонки двигаются СТРЕЛКАМИ, а не `h`/`l`: `h` занят справкой, и оставлять соседнюю
+        // клавишу `l` одной значило бы, что половина привычной пары работает, а половина нет.
+        K::Left => Some(I::ColumnLeft),
+        K::Right => Some(I::ColumnRight),
         K::Enter => Some(I::Open),
         K::Esc => Some(I::Back),
-        K::Char('?') => Some(I::Help),
+        K::Char('h') | K::Char('H') | K::Char('?') => Some(I::Help),
         K::Char('c') => Some(I::Claim),
         K::Char('r') => Some(I::Release),
         K::Char('s') => Some(I::ChangeStatus),
@@ -771,12 +775,12 @@ mod tests {
             (K::Down, I::MoveDown),
             (K::Char('k'), I::MoveUp),
             (K::Up, I::MoveUp),
-            (K::Char('h'), I::ColumnLeft),
+            // Колонки — только стрелками: `h` занят справкой, и пара `h`/`l` разъехалась бы.
             (K::Left, I::ColumnLeft),
-            (K::Char('l'), I::ColumnRight),
             (K::Right, I::ColumnRight),
             (K::Enter, I::Open),
             (K::Esc, I::Back),
+            (K::Char('h'), I::Help),
             (K::Char('?'), I::Help),
             (K::Char('c'), I::Claim),
             (K::Char('r'), I::Release),

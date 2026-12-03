@@ -18,7 +18,7 @@ pub mod theme;
 
 use std::time::Duration;
 
-use hits::{Hit, Hits, Pane};
+use hits::{Hit, Hits, Pane, PaneId};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::{execute, terminal};
@@ -26,7 +26,8 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Cell, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
+    Block, Borders, Cell, Clear, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Table,
 };
 use rusqlite::Connection;
 
@@ -736,9 +737,9 @@ fn color_code(color: Color, background: bool) -> String {
 /// рамки, и узел пропал из кадра, оставаясь в данных.
 fn frame_height(board: &overview::Board) -> u16 {
     let rows: usize = board.columns.iter().map(|column| column.rows.len()).sum();
-    // 4 — шапка (счётчики и переключатель), 2 — рамка таблицы, 1 — её заголовок, 2 — строка
-    // режима и подсказка.
-    let height = 4 + 2 + 1 + rows + 2;
+    // 2 — рамка таблицы, 1 — её заголовок, 1 — нижняя строка (счётчики и сообщение). Подсказок по
+    // клавишам в кадре больше нет: они ушли в окно справки, и строка освободилась доске.
+    let height = 2 + 1 + rows + 1;
     u16::try_from(height).unwrap_or(u16::MAX)
 }
 
@@ -780,18 +781,11 @@ fn buffer_lines(buffer: &ratatui::buffer::Buffer, width: u16) -> String {
 /// иначе вид стал бы частью решения.
 fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     let mut hits = Hits::default();
-    let [body, mode_line, hint_line] = Layout::vertical([
-        Constraint::Min(0),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-
-    // Полоса счётчиков отделяется от body ДО деления на панель и доску, а не внутри правой части:
-    // иначе панель проектов дотягивалась нижней рамкой до той же строки, где стоят счётчики, и
-    // читалась как «счётчики — часть панели». Своя полоса во всю ширину отвечает на вопрос «это
-    // итог по доске», а не «это подпись к панели».
-    let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    // Внизу ОДНА строка: счётчики и сообщение. Подсказки по клавишам с экрана сняты — они занимали
+    // строку всегда, а нужны раз в жизни; их место — окно справки по `h`, которое открывается
+    // поверх и не отнимает места у доски.
+    let [body, status_row] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
     // Панель проектов слева, доска справа — на всю оставшуюся ширину. Панели «узел» здесь больше
     // нет: полный вид узла — карточка (Enter), и держать второй такой же вид сбоку значило бы
     // показывать одно и то же в двух местах и расходиться в них при первой правке.
@@ -819,16 +813,29 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
             app.board.open, app.board.done, app.board.overdue, app.board.leased
         )
     };
-    // Счётчики — ПОД доской, одной строкой без рамки.
+    // Счётчики — ПОД доской, слева, одной строкой без рамки.
     //
     // Сверху они отодвигали доску на три строки (рамка, строка, рамка), а доска — то, ради чего
-    // экран открыт. Внизу это фон:数字 на него смотрят, когда нужен итог, а не когда выбирают
-    // строку. Рамка снята по той же причине: она стоила две строки ради линии вокруг четырёх слов.
+    // экран открыт. Внизу это фон: на него смотрят, когда нужен итог, а не когда выбирают строку.
+    //
+    // Сообщение стоит в ТОЙ ЖЕ строке, справа от счётчиков: отдельная строка под ними была второй
+    // служебной строкой на экране, а показывать в ней обычно нечего — отказ или подтверждение
+    // висят доли секунды. Слева неизменный итог, справа то, что случилось сейчас, — так они и
+    // читаются, не отнимая друг у друга места.
     let content = main;
     let theme = app.theme;
+    // Ширина счётчиков считается по тексту: он меняется от нулей к тысячам, и жёсткое число
+    // сломало бы строку на первом же крупном проекте.
+    let counters_width = u16::try_from(counters.chars().count())
+        .unwrap_or(u16::MAX)
+        .saturating_add(2)
+        .min(status_row.width);
+    let [counters_area, message_area] =
+        Layout::horizontal([Constraint::Length(counters_width), Constraint::Min(0)])
+            .areas(status_row);
     frame.render_widget(
         Paragraph::new(Line::from(counters).style(theme.dim_style())),
-        footer,
+        counters_area,
     );
 
     // Форма, поиск и карточка занимают основную область: это временные режимы, и человек
@@ -861,45 +868,87 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     };
     frame.render_widget(
         Paragraph::new(Line::from(mode_text).style(mode_style)),
-        mode_line,
+        message_area,
     );
-    // Подсказка — про то, что человек видит. В карточке `j`/`k` листают текст, а не строки доски,
-    // и `h`/`l` там нечего листать: одна подсказка на все режимы говорила бы неправду в двух
-    // третях случаев.
-    let hints = if app.state.mode == model::Mode::Node {
-        "j/k — прокрутка, PgUp/PgDn — страница, m — комментарий, n — заметка, e — правка, c/r — аренда, s — статус, Esc — назад, q — выход"
-    } else {
-        "j/k — строки, h/l — колонки, Enter — карточка, c/r — аренда, s — статус, v — вид, D — скрыть выполненное, A — архив, B — ветка, PgUp/PgDn — панель, T — тема, q — выход"
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(format!(
-            "{}   {}{}",
-            app.state.mode.title(),
-            hints,
-            // Активные переключатели виду называются и в подсказке: иначе человек не отличит
-            // «архив пуст» от «архив скрыт» — на экране оба выглядят одинаково.
-            {
-                let mut marks = Vec::new();
-                if app.board_filter.hide_done {
-                    marks.push("-n");
-                }
-                if app.board_filter.show_archived {
-                    marks.push("-a");
-                }
-                if let Some(branch) = &app.board_filter.branch {
-                    marks.push(branch);
-                }
-                if marks.is_empty() {
-                    String::new()
-                } else {
-                    format!("   [{}]", marks.join(" "))
-                }
-            }
-        )))
-        .style(theme.dim_style()),
-        hint_line,
-    );
+    // Справка — поверх всего и по центру: она не отнимает места у доски и не мешает работать,
+    // пока её не открыли. Любой клик по ней закрывает её же — попадание одно на всё окно, потому
+    // что под ним карта кадра уже устарела.
+    if app.state.mode == model::Mode::Help {
+        hits = Hits::default();
+        let area = help_area(frame.area());
+        hits.add(frame.area(), Hit::Back);
+        draw_help(frame, app, area);
+    }
     hits
+}
+
+/// Ключи, о которых рассказывает справка, — по строкам.
+///
+/// Один список на оба экрана, а не два: доска и карточка отличаются немногим, и вторая копия
+/// разошлась бы с первой при первой же новой клавише. Различия названы отдельной строкой.
+const HELP_LINES: &[(&str, &str)] = &[
+    ("h, ?", "эта справка: открыть и закрыть"),
+    ("j / k", "строка вниз / вверх"),
+    ("← / →", "колонка влево / вправо"),
+    ("Enter", "открыть карточку"),
+    ("Esc", "назад: из карточки на доску"),
+    ("Tab", "фокус: доска / панель проектов"),
+    ("/", "поиск"),
+    ("a / e", "создать / правка"),
+    ("c / r", "взять в аренду / отпустить"),
+    ("s", "сменить статус"),
+    ("v", "вид: список или канбан"),
+    ("D / A", "скрыть выполненное / архив"),
+    ("B", "ветка"),
+    ("T", "тема"),
+    ("PgUp/PgDn", "страница: панель или карточка"),
+    ("q", "выход"),
+];
+
+/// В карточке те же клавиши значат другое — об этом одна строка, а не второй список.
+const HELP_CARD_NOTE: &str =
+    "в карточке: j/k и PgUp/PgDn листают текст, m — комментарий, n — заметка";
+
+/// Прямоугольник справки: по центру экрана, не больше содержимого.
+///
+/// Ширина ограничена, а не взята «во всю ширину»: строка вида «ключ — описание», растянутая на
+/// двести знаков, читается хуже короткой, потому что глаз теряет связь между половинами.
+fn help_area(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
+    let needed = u16::try_from(HELP_LINES.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(4);
+    let width = area.width.saturating_sub(8).min(64);
+    let height = needed.min(area.height);
+    ratatui::layout::Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    )
+}
+
+/// Окно справки поверх доски.
+fn draw_help(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) {
+    let theme = app.theme;
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    for (key, meaning) in HELP_LINES {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{key:>10}  "), theme.header_style()),
+            Span::styled(*meaning, theme.text_style()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(HELP_CARD_NOTE).style(theme.dim_style()));
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.focus_style())
+                .title(" справка "),
+        ),
+        area,
+    );
 }
 
 /// Строка режима: выбор статуса, подтверждение — или пусто.
@@ -1322,7 +1371,9 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
     // рамка: рамка — граница панели, и клик по ней где угодно уводил бы с карточки, хотя человек
     // мог просто промахнуться мимо ссылки.
     hits.add(card_back(area), Hit::Back);
-    draw_scrollbar(frame, theme, area, pane, offset);
+    if let Some((rect, hit)) = scrollbar_hit(frame, theme, area, pane, offset, PaneId::Card) {
+        hits.add(rect, hit);
+    }
     hits
 }
 
@@ -1341,9 +1392,9 @@ fn draw_scrollbar(
     area: ratatui::layout::Rect,
     pane: Pane,
     offset: usize,
-) {
+) -> Option<hits::Bar> {
     if pane.max == 0 || area.width < 2 || area.height < 3 {
-        return;
+        return None;
     }
     let track = ratatui::layout::Rect::new(
         area.x + area.width - 1,
@@ -1360,6 +1411,30 @@ fn draw_scrollbar(
         .style(theme.border_style())
         .thumb_style(Style::default().fg(theme.text));
     frame.render_stateful_widget(bar, track, &mut state);
+    Some(hits::Bar {
+        // Панель подставляет вызывающий: у четырёх полос разные смещения, и угадывать, чья это,
+        // по координатам значило бы завести второе правило раскладки.
+        pane: hits::PaneId::List,
+        track,
+        max: pane.max,
+    })
+}
+
+/// Полоса прокрутки плюс попадание на ней.
+///
+/// Полоса — не украшение: если по ней нельзя попасть, она обещает управление, которого нет, и
+/// человек пробует мышью именно её, а не колесо.
+fn scrollbar_hit(
+    frame: &mut ratatui::Frame<'_>,
+    theme: crate::tui::theme::Theme,
+    area: ratatui::layout::Rect,
+    pane: Pane,
+    offset: usize,
+    id: hits::PaneId,
+) -> Option<(ratatui::layout::Rect, Hit)> {
+    let bar = draw_scrollbar(frame, theme, area, pane, offset)?;
+    let bar = hits::Bar { pane: id, ..bar };
+    Some((bar.track, Hit::Scrollbar(bar)))
 }
 
 fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) -> Hits {
@@ -1505,7 +1580,9 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         area,
         &mut table_state,
     );
-    draw_scrollbar(frame, theme, area, hits.list, scroll);
+    if let Some((rect, hit)) = scrollbar_hit(frame, theme, area, hits.list, scroll, PaneId::List) {
+        hits.add(rect, hit);
+    }
     hits
 }
 
@@ -1686,13 +1763,16 @@ fn draw_kanban(
             ),
             chunks[column_index],
         );
-        draw_scrollbar(
+        if let Some((rect, hit)) = scrollbar_hit(
             frame,
             theme,
             chunks[column_index],
             hits.columns[column_index],
             scroll,
-        );
+            PaneId::Column(column_index),
+        ) {
+            hits.add(rect, hit);
+        }
     }
 
     hits.absorb(draw_detail(frame, app, detail_area));
@@ -1703,7 +1783,7 @@ fn draw_kanban(
 ///
 /// Пробелы с обеих сторон у стрелки — не украшение: без них `<- карточка` читается одним
 /// словом-ребусом, а с ними видно отдельный элемент, по которому можно попасть мышью.
-const CARD_TITLE: &str = " <-  карточка ";
+const CARD_TITLE: &str = " <- карточка ";
 
 /// Прямоугольник стрелки в заголовке.
 ///
@@ -1783,13 +1863,16 @@ fn draw_detail(
         paragraph.scroll((offset_of(app.state.detail_scroll), 0)),
         area,
     );
-    draw_scrollbar(
+    if let Some((rect, hit)) = scrollbar_hit(
         frame,
         theme,
         area,
         hits.detail,
         usize::from(offset_of(app.state.detail_scroll)),
-    );
+        PaneId::Detail,
+    ) {
+        hits.add(rect, hit);
+    }
     hits
 }
 
@@ -2807,8 +2890,8 @@ mod tests {
         app.state.view = model::View::Kanban;
         app.state.row = 0;
 
-        // Окно в двадцать четыре строки: две под режим и подсказку, одна под счётчики — доске с
-        // панелью остаётся двадцать одна. Пятая часть — четыре, панель берёт пять.
+        // Окно в двадцать четыре строки: одна под счётчики и сообщение — доске с панелью
+        // остаётся двадцать три. Пятая часть — четыре, панель берёт пять.
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
         let mut hits = Hits::default();
         terminal
@@ -2821,10 +2904,10 @@ mod tests {
             "панель текста не той высоты: две строки рамки и три строки содержимого"
         );
 
-        // Доска получила остальное: двадцать одна строка минус пять под панель — шестнадцать, и
-        // карточка занимает две строки при рамке в две: (16 − 2) / 2 = 7.
+        // Доска получила остальное: двадцать три строки минус пять под панель — восемнадцать, и
+        // карточка занимает две строки при рамке в две: (18 − 2) / 2 = 8.
         assert_eq!(
-            hits.columns[0].rows, 7,
+            hits.columns[0].rows, 8,
             "канбан отдал панели не ровно одну строку"
         );
     }
@@ -3180,6 +3263,130 @@ mod tests {
         assert_ne!(scrolled, top, "смещение не сдвинуло текст карточки");
     }
 
+    /// Подсказок по клавишам на экране больше нет: их место — окно справки.
+    ///
+    /// Сторож на то, чтобы строка не вернулась: она отнимала у доски строку всегда, а читают её
+    /// один раз. Проверяется кадр, а не константа: подсказка могла вернуться другим текстом.
+    #[test]
+    fn the_board_has_no_hint_line() {
+        let app = app::App::new(board_with_rows(3));
+        let frame = render_once_sized(&app, 120, false);
+        assert!(
+            !frame.contains("h/l"),
+            "подсказка по клавишам вернулась в кадр:\n{frame}"
+        );
+        assert!(
+            !frame.contains("выход"),
+            "в кадре осталась строка с клавишами:\n{frame}"
+        );
+        // Нижняя строка занята счётчиками — она и должна быть последней содержательной.
+        let last = frame
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .unwrap_or_default();
+        assert!(
+            last.contains("открыто"),
+            "нижняя строка не счётчики: {last}"
+        );
+    }
+
+    /// Сообщение стоит в ТОЙ ЖЕ строке, что счётчики, справа от них.
+    ///
+    /// Порознь это две служебные строки на экране, и вторая почти всегда пустая. Проверяется
+    /// именно место: одна строка, сообщение правее счётчиков.
+    #[test]
+    fn the_message_sits_to_the_right_of_the_counters() {
+        let mut app = app::App::new(board_with_rows(3));
+        app.fail("не удалось взять в аренду");
+        let frame = render_once_sized(&app, 120, false);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("открыто"))
+            .unwrap_or_else(|| panic!("строки счётчиков нет:\n{frame}"));
+        let at_counters = row.find("открыто").expect("счётчики");
+        let at_message = row
+            .find("не удалось взять в аренду")
+            .unwrap_or_else(|| panic!("сообщение не в строке счётчиков: {row}"));
+        assert!(
+            at_message > at_counters,
+            "сообщение не правее счётчиков: {row}"
+        );
+    }
+
+    /// Справка открывается по `h`, рисуется по центру и занимает только часть экрана.
+    #[test]
+    fn the_help_window_is_centred_and_covers_part_of_the_screen() {
+        let mut app = app::App::new(board_with_rows(3));
+        app.state.mode = model::Mode::Help;
+        let frame = render_once_sized(&app, 120, false);
+        assert!(frame.contains("справка"), "заголовка справки нет:\n{frame}");
+        assert!(
+            frame.contains("эта справка"),
+            "строки про `h` нет:\n{frame}"
+        );
+        assert!(
+            frame.contains("открыть карточку"),
+            "описания клавиш нет:\n{frame}"
+        );
+
+        // Окно по центру: слева и справа от него доска, то есть отступ есть с обеих сторон.
+        let row = frame
+            .lines()
+            .find(|line| line.contains("справка"))
+            .expect("строка заголовка справки");
+        let at = row.find("справка").expect("заголовок");
+        assert!(at > 4, "справка прижата к левому краю: {row}");
+        assert!(
+            row.len() > at + 10,
+            "справка не по центру, справа пусто: {row}"
+        );
+    }
+
+    /// Клавиша `h` открывает и закрывает справку, а `Esc` из неё возвращает на доску.
+    #[test]
+    fn h_toggles_the_help_and_esc_leaves_it() {
+        let mut state = model::State::new(vec![1]);
+        assert_eq!(state.mode, model::Mode::Board);
+
+        assert_eq!(
+            state.apply(model::Intent::Help),
+            model::Outcome::Redraw,
+            "справка не открылась"
+        );
+        assert_eq!(state.mode, model::Mode::Help);
+
+        assert_eq!(state.apply(model::Intent::Back), model::Outcome::Redraw);
+        assert_eq!(state.mode, model::Mode::Board, "справка не закрылась");
+    }
+
+    /// Доска с заданным числом строк — одна колонка, без лишних полей.
+    fn board_with_rows(count: usize) -> overview::Board {
+        let rows = (1..=count)
+            .map(|n| overview::BoardRow {
+                dot_id: format!("DEMO-{n}"),
+                title: format!("задача {n}"),
+                priority: "medium".to_string(),
+                due_date: None,
+                days_overdue: 0,
+                lease_holder: None,
+                progress: "0%".to_string(),
+            })
+            .collect::<Vec<_>>();
+        overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count,
+                rows,
+            }],
+            overdue: 0,
+            leased: 0,
+            open: count,
+            done: 0,
+            incomplete: 0,
+        }
+    }
+
     /// В заголовке карточки слева стоит стрелка с пробелами вокруг, и она попадается мышью.
     ///
     /// Проверяются обе половины: как заголовок выглядит и что за ним лежит попадание. Порознь они
@@ -3187,7 +3394,7 @@ mod tests {
     #[test]
     fn the_card_heading_has_a_back_arrow_that_is_clickable() {
         // Пробелы вокруг — часть требования: без них `<` слипается со словом в ребус.
-        assert_eq!(super::CARD_TITLE, " <-  карточка ");
+        assert_eq!(super::CARD_TITLE, " <- карточка ");
         assert!(CARD_TITLE.starts_with(" <- "), "стрелка без пробела слева");
         assert!(CARD_TITLE.ends_with(" "), "заголовок без пробела справа");
 

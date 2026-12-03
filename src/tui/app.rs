@@ -120,6 +120,17 @@ pub struct App {
     /// местом оказывается другой узел, поэтому случайного открытия не будет: сравнение идёт по
     /// тому, что нажали, а не по тому, где стоял указатель.
     last_click: Option<(usize, usize, std::time::Instant)>,
+    /// Полоса, которую сейчас тянут: зажатие началось на ней и ещё не отпущено.
+    ///
+    /// Хранится вместе с её пределами, а не пересчитывается на каждом движении: пределы знает
+    /// только кадр, а кадр во время перетаскивания перерисовывается — и «пересчитать по новой
+    /// карте» значило бы, что полоса уезжает из-под пальца.
+    drag: Option<super::hits::Bar>,
+    /// Окно поставлено мышью, и подтягивать его за курсором в этот раз не нужно.
+    ///
+    /// `follow_cursor` держит запас между курсором и краем: после полосы он возвращал окно назад,
+    /// и полоса не двигалась вовсе. Флаг снимается в `step` сразу после решения.
+    window_placed_by_hand: bool,
 }
 
 impl App {
@@ -145,6 +156,8 @@ impl App {
             theme: crate::tui::theme::Theme::default(),
             hits: super::hits::Hits::default(),
             last_click: None,
+            drag: None,
+            window_placed_by_hand: false,
             shown: None,
             detail: String::new(),
             context: Vec::new(),
@@ -632,7 +645,15 @@ impl App {
         // Окно двигается ПОСЛЕ того, как курсор сдвинулся, и только если сдвинулся: расчёт
         // «пора прокручивать» без изменения курсора — работа впустую на каждом кадре.
         if outcome == Outcome::Redraw {
-            self.follow_cursor();
+            // Полоса прокрутки ставит окно туда, куда её потянули, и запас тут не указ: он
+            // существует для движения курсором, а не для мыши.
+            if std::mem::take(&mut self.window_placed_by_hand) {
+                self.clamp_panels();
+            } else {
+                self.follow_cursor();
+            }
+        } else {
+            self.window_placed_by_hand = false;
         }
         outcome
     }
@@ -770,6 +791,48 @@ impl App {
         Outcome::Redraw
     }
 
+    /// Ставит окно панели на заданное смещение.
+    ///
+    /// Общий путь для колеса, клавиш страниц и мыши: три места, где ползунок двигают по-разному,
+    /// не должны расходиться в том, что считается пределом.
+    fn scroll_to(&mut self, pane: super::hits::PaneId, offset: usize) -> Outcome {
+        use super::hits::PaneId;
+        let (limit, slot) = match pane {
+            PaneId::List => (self.hits.list.max, &mut self.state.list_scroll),
+            PaneId::Column(index) => {
+                let limit = self.hits.columns.get(index).map_or(0, |value| value.max);
+                let slot = self
+                    .state
+                    .column_scroll
+                    .get_mut(index)
+                    .unwrap_or(&mut self.state.list_scroll);
+                (limit, slot)
+            }
+            PaneId::Card => (self.hits.card.max, &mut self.state.card_scroll),
+            PaneId::Detail => (self.hits.detail.max, &mut self.state.detail_scroll),
+        };
+        let next = offset.min(limit);
+        if next == *slot {
+            return Outcome::Ignored;
+        }
+        *slot = next;
+        self.window_placed_by_hand = true;
+        // Курсор не должен остаться за окном: список и колонка прокручиваются вместе с ним, и
+        // «прокрутил, а выделения не видно» — это экран, на котором непонятно, что откроет Enter.
+        if matches!(pane, PaneId::List | PaneId::Column(_)) {
+            let rows = match pane {
+                PaneId::List => self.hits.list.rows,
+                PaneId::Column(index) => self.hits.columns.get(index).map_or(0, |value| value.rows),
+                _ => 0,
+            };
+            let here = self.state.rows_here();
+            if rows > 0 && here > 0 {
+                self.state.row = self.state.row.clamp(next, (next + rows - 1).min(here - 1));
+            }
+        }
+        Outcome::Redraw
+    }
+
     /// Мышь: колесо двигает то же, что `j`/`k`, клик выбирает то, по чему попали.
     ///
     /// Колесо НЕ прокручивает окно отдельно от курсора: в этой модели прокрутка привязана к
@@ -831,6 +894,18 @@ impl App {
                     model::Focus::Board => self.state.apply(Intent::MoveUp),
                 },
             },
+            // Перетаскивание полосы: тянем то, за что взялись, и по тем пределам, что были в
+            // момент зажатия. Пересчёт по новому кадру уводил бы полосу из-под указателя.
+            MouseEventKind::Drag(MouseButton::Left) => match self.drag {
+                Some(bar) => self.scroll_to(bar.pane, bar.offset_at(mouse.row)),
+                None => Outcome::Ignored,
+            },
+            // Отпускание кончает перетаскивание. Отдельной реакции на него нет: полоса уже стоит
+            // там, куда её довели.
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.drag = None;
+                Outcome::Ignored
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 // Карта попаданий построена по прошлому кадру. Если она пуста (кадр ещё не
                 // рисовался), клик ничего не делает: угадывать, куда он пришёлся, нельзя.
@@ -879,6 +954,12 @@ impl App {
                     // не закрывает приложение. Промах мимо неё ничего не делает, поэтому её
                     // прямоугольник не расширяется на всю рамку.
                     Some(super::hits::Hit::Back) => self.state.apply(Intent::Back),
+                    // Клик по полосе переносит окно на это место и запоминает полосу: если
+                    // человек не отпустил кнопку, следующие движения будут тянуть её.
+                    Some(super::hits::Hit::Scrollbar(bar)) => {
+                        self.drag = Some(bar);
+                        self.scroll_to(bar.pane, bar.offset_at(mouse.row))
+                    }
                     // Колесо листает панель, но клик по ней означает «открыть узел» (см. выше);
                     // для правой панели клика нет: она показывает то же, что и карточка, и
                     // отдельного действия у неё нет.
@@ -1610,6 +1691,159 @@ mod tests {
         );
     }
 
+    /// Экран с длинным списком, нарисованный по-настоящему: карта попаданий нужна для полосы.
+    fn drawn_long_board(
+        rows: usize,
+        height: u16,
+    ) -> (App, ratatui::Terminal<ratatui::backend::TestBackend>) {
+        let rows: Vec<crate::overview::BoardRow> = (1..=rows)
+            .map(|n| crate::overview::BoardRow {
+                dot_id: format!("DEMO-{n}"),
+                title: format!("задача {n}"),
+                priority: "medium".to_string(),
+                due_date: None,
+                days_overdue: 0,
+                lease_holder: None,
+                progress: "0%".to_string(),
+            })
+            .collect();
+        let mut app = App::new(crate::overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![crate::overview::BoardColumn {
+                status: "todo".to_string(),
+                count: rows.len(),
+                rows,
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 40,
+            done: 0,
+            incomplete: 0,
+        });
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, height))
+            .expect("terminal");
+        redraw(&mut app, &mut terminal);
+        (app, terminal)
+    }
+
+    /// Перерисовка: попадания ставит кадр, и без него мышь работает по прошлому кадру.
+    fn redraw(app: &mut App, terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>) {
+        terminal
+            .draw(|frame| {
+                app.hits = crate::tui::draw(frame, app);
+            })
+            .expect("draw");
+    }
+
+    /// Клик по полосе прокрутки переносит окно на это место.
+    ///
+    /// Полоса — обещание управления: если по ней нельзя попасть, она показывает, что прокрутить
+    /// можно, но делает это только колесо, о котором надо догадаться.
+    #[test]
+    fn a_click_on_the_scrollbar_jumps_to_that_place() {
+        let (mut app, mut terminal) = drawn_long_board(40, 20);
+        let bar = app.hits.list;
+        assert!(bar.max > 0, "список не прокручивается — тест бессмыслен");
+
+        // Границы полосы берутся у самого кадра, а не считаются здесь: полоса живёт на линии
+        // рамки, и её строки зависят от того, сколько места отняли шапка и нижняя строка.
+        let x = 119;
+        let (top, bottom) = {
+            let mut found = None;
+            for row in 0..20 {
+                if let Some(super::super::hits::Hit::Scrollbar(_)) = app.hits.find(x, row) {
+                    found = Some(match found {
+                        None => (row, row),
+                        Some((top, _)) => (top, row),
+                    });
+                }
+            }
+            found.expect("полосы нет в карте попаданий")
+        };
+
+        // Сначала вниз: на нуле клик по верху ничего не меняет и правильно отвечает «нечего
+        // делать». Проверяется именно переход, а не подтверждение текущего положения.
+        assert_eq!(click(&mut app, x, bottom), Outcome::Redraw);
+        assert_eq!(app.state.list_scroll, bar.max, "низ полосы — конец списка");
+
+        redraw(&mut app, &mut terminal);
+        assert_eq!(click(&mut app, x, top), Outcome::Redraw);
+        assert_eq!(app.state.list_scroll, 0, "верх полосы — начало списка");
+    }
+
+    /// Перетаскивание тянет полосу за собой: смещение меняется на каждом движении.
+    #[test]
+    fn dragging_the_scrollbar_moves_the_window() {
+        let (mut app, mut terminal) = drawn_long_board(40, 20);
+        let x = 119;
+        let (top, bottom) = (1, 17);
+
+        // Зажали на полосе посередине и НЕ отпустили: перетаскивание — это зажатие, и отпускание
+        // в конце пути, а не сразу после нажатия. `click` здесь не годится, он шлёт оба события.
+        app.step(Event::Mouse(mouse_click(x, (top + bottom) / 2)));
+        let middle = app.state.list_scroll;
+        assert!(middle > 0, "нажатие на середине не сдвинуло окно: {middle}");
+
+        let mut drag = mouse_click(x, bottom);
+        drag.kind = MouseEventKind::Drag(MouseButton::Left);
+        app.step(Event::Mouse(drag));
+        redraw(&mut app, &mut terminal);
+        assert!(
+            app.state.list_scroll > middle,
+            "перетаскивание не сдвинуло окно: было {middle}, стало {}",
+            app.state.list_scroll
+        );
+
+        // Отпустили: дальнейшее движение мышью полосу больше не тянет.
+        app.step(Event::Mouse(mouse_release(x, bottom)));
+        let after = app.state.list_scroll;
+        let mut away = mouse_click(x, top);
+        away.kind = MouseEventKind::Drag(MouseButton::Left);
+        app.step(Event::Mouse(away));
+        assert_eq!(
+            app.state.list_scroll, after,
+            "после отпускания полоса продолжает ехать"
+        );
+    }
+
+    /// Клик по полосе, когда прокручивать нечего, ничего не делает: полосы там и нет.
+    #[test]
+    fn a_click_where_there_is_nothing_to_scroll_changes_nothing() {
+        let mut app = App::new(board(vec![("todo", vec!["DEMO-1", "DEMO-2"])]));
+        app.hits.list = super::super::hits::Pane {
+            rows: 10,
+            max: 0,
+            margin: crate::tui::model::SCROLL_MARGIN,
+        };
+        app.hits.add(
+            ratatui::layout::Rect::new(119, 1, 1, 10),
+            super::super::hits::Hit::Scrollbar(super::super::hits::Bar {
+                pane: super::super::hits::PaneId::List,
+                track: ratatui::layout::Rect::new(119, 1, 1, 10),
+                max: 0,
+            }),
+        );
+        assert_eq!(click(&mut app, 119, 5), Outcome::Ignored);
+        assert_eq!(app.state.list_scroll, 0);
+    }
+
+    /// Смещение по полосе считается пропорционально, с округлением к ближайшему.
+    #[test]
+    fn the_scrollbar_maps_rows_to_offsets_evenly() {
+        use super::super::hits::Bar;
+        let bar = Bar {
+            pane: super::super::hits::PaneId::List,
+            track: ratatui::layout::Rect::new(119, 2, 1, 11),
+            max: 10,
+        };
+        assert_eq!(bar.offset_at(2), 0, "первая строка полосы — начало");
+        assert_eq!(bar.offset_at(7), 5, "середина полосы — середина списка");
+        assert_eq!(bar.offset_at(12), 10, "последняя строка — конец");
+        // За пределами полосы — ближайший край, а не мусор.
+        assert_eq!(bar.offset_at(0), 0);
+        assert_eq!(bar.offset_at(40), 10);
+    }
+
     /// Клик по стрелке в заголовке карточки возвращает на доску — то же, что `Esc`.
     #[test]
     fn clicking_the_back_arrow_leaves_the_card() {
@@ -1805,7 +2039,7 @@ mod tests {
         assert_eq!(app.step(key(KeyCode::Char('j'))), Outcome::Redraw);
         assert_eq!(app.selected().map(|r| r.dot_id.as_str()), Some("DEMO-2"));
 
-        assert_eq!(app.step(key(KeyCode::Char('l'))), Outcome::Redraw);
+        assert_eq!(app.step(key(KeyCode::Right)), Outcome::Redraw);
         assert!(
             app.selected().is_none(),
             "в пустой колонке строки нет — и экран обязан это пережить"
@@ -2979,8 +3213,11 @@ mod tests {
             done: 0,
             incomplete: 0,
         });
+        // Экран в двадцать строк: при тридцати список показывает двадцать шесть строк, и до
+        // прокрутки дело не доходит. Проверяется именно прокрутка, поэтому окно должно быть
+        // заведомо ниже сорока строк.
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).expect("terminal");
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).expect("terminal");
         let draw = |app: &mut App, terminal: &mut ratatui::Terminal<_>| {
             terminal
                 .draw(|frame| {
