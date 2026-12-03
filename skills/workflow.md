@@ -54,6 +54,15 @@ If the node is already closed and the lease still hangs, calling `tasq_release` 
 There is no transition from `idea` or `todo` to `done` — only through `in_progress`, that is, through a
 lease. `force` does not lift the transition matrix.
 
+**Having closed one task, claim the next before writing anything up.** The commonest failure is not
+forgetting the lease at the start but walking on after a close: comments get written, the work goes on,
+and the board stays empty — so the owner asks why nothing is being done. A comment says what was
+checked; it does not say the node was taken into work. Right after `tasq_release`, claim the next node
+(or ask `tasq_next` which one), and write the prose afterwards.
+
+Repeating `in_progress` on a node that already is in progress is harmless and needs no token: the
+status does not change, so nothing is claimed. Only a real transition into work requires the lease.
+
 ## Leave a trace
 
 The comment is the only place where "what was checked and against what" survives: it outlives the

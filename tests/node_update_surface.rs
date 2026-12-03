@@ -203,10 +203,22 @@ fn claim_then_in_progress_works_through_the_published_schema() {
 
     let mut server = Server::start(&dir, "FLOW");
 
-    let claim = server.call(2, "tasq_claim", json!({"ref": "FLOW-1"}));
-    let token = claim["token"].as_str().expect("токен аренды").to_string();
+    // Узел сначала выводится в очередь: `idea` в работу не переводится матрицей, а нам нужен
+    // именно ПЕРЕХОД в работу — на нём и проверяется требование аренды.
+    let queued = server.call(
+        1,
+        "node_update",
+        json!({"ref": "FLOW-1", "status": "backlog"}),
+    );
+    assert_eq!(queued["status"], json!("backlog"), "{queued}");
+    let queued = server.call(
+        2,
+        "node_update",
+        json!({"ref": "FLOW-1", "status": "planned"}),
+    );
+    assert_eq!(queued["status"], json!("planned"), "{queued}");
 
-    // Без токена — отказ, и это правильно: иначе любой перевод в работу обходил бы аренду.
+    // Без токена переход в работу отказывает: иначе любой перевод обходил бы аренду.
     let without = server.call(
         3,
         "node_update",
@@ -221,24 +233,45 @@ fn claim_then_in_progress_works_through_the_published_schema() {
         "без токена обязан быть LEASE_REQUIRED: {without}"
     );
 
-    // С токеном — переход проходит.
-    let moved = server.call(
-        4,
-        "node_update",
-        json!({"ref": "FLOW-1", "status": "in_progress", "token": token}),
+    // Аренда переводит узел в работу сама — токен для этого не нужен.
+    // Ответ `claim` — это аренда, а не снимок узла: статус проверяется запросом узла.
+    let claim = server.call(4, "tasq_claim", json!({"ref": "FLOW-1"}));
+    let token = claim["token"].as_str().expect("токен аренды").to_string();
+    let after_claim = server.call(41, "node_get", json!({"ref": "FLOW-1"}));
+    assert_eq!(
+        after_claim["node"]["status"],
+        json!("in_progress"),
+        "{after_claim}"
     );
-    assert_eq!(moved["status"], json!("in_progress"), "{moved}");
+
+    // Повторное «я в работе» без токена безобидно: менять нечего, отказывать не за что.
+    // Именно этот отказ раньше читался как «через MCP статус двигать нельзя».
+    let again = server.call(
+        5,
+        "node_update",
+        json!({"ref": "FLOW-1", "status": "in_progress"}),
+    );
+    assert_ne!(again["is_error"], json!(true), "повтор отказал: {again}");
+    assert_eq!(again["status"], json!("in_progress"), "{again}");
+
+    // С токеном переход вперёд (в проверку) проходит: токен всё ещё нужен для шагов вперёд.
+    let moved = server.call(
+        6,
+        "node_update",
+        json!({"ref": "FLOW-1", "status": "review", "token": token}),
+    );
+    assert_eq!(moved["status"], json!("review"), "{moved}");
 
     // Часы и вес меняются после создания — раньше это было возможно только через CLI.
     let edited = server.call(
-        5,
+        7,
         "node_update",
         json!({"ref": "FLOW-1", "estimated_hours": 5.0, "weight": 3.0}),
     );
     assert_eq!(edited["estimated_hours"], json!(5.0), "{edited}");
     assert_eq!(edited["weight"], json!(3.0), "{edited}");
 
-    let done = server.call(6, "node_update", json!({"ref": "FLOW-1", "status": "done"}));
+    let done = server.call(8, "node_update", json!({"ref": "FLOW-1", "status": "done"}));
     assert_eq!(done["status"], json!("done"), "{done}");
 
     let _ = fs::remove_dir_all(&dir);
@@ -273,7 +306,16 @@ fn the_cli_set_accepts_hours_source_ref_and_token() {
     assert_eq!(node["estimated_hours"], json!(4.0), "{node}");
     assert_eq!(node["source_ref"], json!("JIRA-7"), "{node}");
 
-    // claim выдаёт токен; `set --token` обязан перевести узел в работу.
+    // Переход в работу без токена отказывает — узел ещё в очереди, аренды нет.
+    let (code, _, stderr) = run(&dir, &["set", "CLI-1", "--status", "backlog"]);
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, stderr) = run(&dir, &["set", "CLI-1", "--status", "planned"]);
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, stderr) = run(&dir, &["set", "CLI-1", "--status", "in_progress"]);
+    assert_ne!(code, 0, "без токена переход обязан отказать");
+    assert!(stderr.contains("LEASE_REQUIRED"), "{stderr}");
+
+    // claim выдаёт токен и сам переводит узел в работу.
     let (code, claim, stderr) = run(&dir, &["--json", "claim", "CLI-1"]);
     assert_eq!(code, 0, "{stderr}");
     let token = serde_json::from_str::<Value>(&claim).expect("json")["token"]
@@ -281,9 +323,9 @@ fn the_cli_set_accepts_hours_source_ref_and_token() {
         .expect("токен")
         .to_string();
 
+    // Повторное «я в работе» без токена ничего не меняет и не отказывает.
     let (code, _, stderr) = run(&dir, &["set", "CLI-1", "--status", "in_progress"]);
-    assert_ne!(code, 0, "без токена переход обязан отказать");
-    assert!(stderr.contains("LEASE_REQUIRED"), "{stderr}");
+    assert_eq!(code, 0, "повторный in_progress отказал: {stderr}");
 
     let (code, stdout, stderr) = run(
         &dir,
