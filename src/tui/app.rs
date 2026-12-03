@@ -875,6 +875,10 @@ impl App {
                         }
                     }
                     Some(super::hits::Hit::Detail) => self.state.apply(Intent::Open),
+                    // Стрелка «назад» в заголовке карточки — то же, что `Esc`: уводит на доску, а
+                    // не закрывает приложение. Промах мимо неё ничего не делает, поэтому её
+                    // прямоугольник не расширяется на всю рамку.
+                    Some(super::hits::Hit::Back) => self.state.apply(Intent::Back),
                     // Колесо листает панель, но клик по ней означает «открыть узел» (см. выше);
                     // для правой панели клика нет: она показывает то же, что и карточка, и
                     // отдельного действия у неё нет.
@@ -1603,6 +1607,44 @@ mod tests {
             app.state.mode,
             model::Mode::Board,
             "правая кнопка между кликами не прервала серию"
+        );
+    }
+
+    /// Клик по стрелке в заголовке карточки возвращает на доску — то же, что `Esc`.
+    #[test]
+    fn clicking_the_back_arrow_leaves_the_card() {
+        let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
+        app.state.mode = model::Mode::Node;
+        // Стрелка живёт в заголовке карточки: первая строка, сразу за левой рамкой.
+        app.hits.add(
+            ratatui::layout::Rect::new(1, 1, 4, 1),
+            super::super::hits::Hit::Back,
+        );
+
+        assert_eq!(click(&mut app, 2, 1), Outcome::Redraw);
+        assert_eq!(
+            app.state.mode,
+            model::Mode::Board,
+            "стрелка не вернула на доску"
+        );
+    }
+
+    /// Промах мимо стрелки с карточки не уводит: клик по тексту — не «назад».
+    #[test]
+    fn a_click_past_the_arrow_stays_in_the_card() {
+        let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
+        app.state.mode = model::Mode::Node;
+        app.hits.add(
+            ratatui::layout::Rect::new(1, 1, 4, 1),
+            super::super::hits::Hit::Back,
+        );
+
+        // Точка внутри карточки, но ниже заголовка — попаданий там нет вовсе.
+        assert_eq!(click(&mut app, 20, 6), Outcome::Ignored);
+        assert_eq!(
+            app.state.mode,
+            model::Mode::Node,
+            "промах мимо стрелки закрыл карточку"
         );
     }
 

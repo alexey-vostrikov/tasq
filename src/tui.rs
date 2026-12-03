@@ -146,6 +146,13 @@ pub fn run(
                     reason: "файл бинаря исчез между проверкой и перезапуском".to_string(),
                 });
             };
+            // Мышь и чужой экран снимаются ЕЩЁ РАЗ, прямо перед подменой образа. Сторож сделал это
+            // выше, и повтор безвреден — но требование жёсткое: `exec` не запускает деструкторы, и
+            // если хоть один путь к нему пройдёт мимо сторожа, терминал останется с захваченной
+            // мышью, а следом новый образ включит её второй раз. Новый процесс включает захват
+            // сам, при входе (`ScreenGuard::enter`) — то есть «выключить до, включить после».
+            restore_terminal();
+
             // Ошибка `exec` означает, что образа мы не заменили и терминал уже вернули: вернуться
             // к рисованию нельзя, поэтому отказ громкий и с кодом, а не тихий выход.
             let error = crate::runtime::exec_new(&binary, resume_file.as_deref(), restarts);
@@ -1214,10 +1221,11 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                     Block::default()
                         .borders(Borders::ALL)
                         .border_style(theme.border_style())
-                        .title(" карточка "),
+                        .title(CARD_TITLE),
                 ),
             area,
         );
+        hits.add(card_back(area), Hit::Back);
         return hits;
     };
     let status = app.selected_status().unwrap_or("-");
@@ -1306,10 +1314,14 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(theme.focus_style())
-                    .title(" карточка "),
+                    .title(CARD_TITLE),
             ),
         area,
     );
+    // Стрелка — то же, что `Esc`: уводит с карточки на доску. Отдельное попадание, а не вся
+    // рамка: рамка — граница панели, и клик по ней где угодно уводил бы с карточки, хотя человек
+    // мог просто промахнуться мимо ссылки.
+    hits.add(card_back(area), Hit::Back);
     draw_scrollbar(frame, theme, area, pane, offset);
     hits
 }
@@ -1685,6 +1697,30 @@ fn draw_kanban(
 
     hits.absorb(draw_detail(frame, app, detail_area));
     hits
+}
+
+/// Заголовок карточки: слева стрелка «назад», справа слово.
+///
+/// Пробелы с обеих сторон у стрелки — не украшение: без них `<- карточка` читается одним
+/// словом-ребусом, а с ними видно отдельный элемент, по которому можно попасть мышью.
+const CARD_TITLE: &str = " <-  карточка ";
+
+/// Прямоугольник стрелки в заголовке.
+///
+/// Считается из той же строки, что и заголовок: рамка ставит текст начиная с `x + 1`, и стрелка
+/// занимает там первые знаки. Держать это число отдельно от строки значило бы разойтись с ней при
+/// первой правке заголовка — и тогда клик открывал бы «назад» на пустом месте.
+///
+/// Ширина со запасом: попасть в два знака мышью трудно, а пробел рядом со стрелкой ничего другого
+/// не значит, поэтому весь участок « <- » — это она.
+fn card_back(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
+    let inside = area.width.saturating_sub(2);
+    ratatui::layout::Rect::new(
+        area.x.saturating_add(1),
+        area.y,
+        inside.min(CARD_TITLE.chars().count() as u16).min(4),
+        1,
+    )
 }
 
 /// Панель текста выбранной задачи под канбаном.
@@ -3142,6 +3178,72 @@ mod tests {
         app.state.card_scroll = 6;
         let scrolled = frame_text(&app);
         assert_ne!(scrolled, top, "смещение не сдвинуло текст карточки");
+    }
+
+    /// В заголовке карточки слева стоит стрелка с пробелами вокруг, и она попадается мышью.
+    ///
+    /// Проверяются обе половины: как заголовок выглядит и что за ним лежит попадание. Порознь они
+    /// разошлись бы — стрелка на экране и «назад» в карте рисовались бы в разных местах.
+    #[test]
+    fn the_card_heading_has_a_back_arrow_that_is_clickable() {
+        // Пробелы вокруг — часть требования: без них `<` слипается со словом в ребус.
+        assert_eq!(super::CARD_TITLE, " <-  карточка ");
+        assert!(CARD_TITLE.starts_with(" <- "), "стрелка без пробела слева");
+        assert!(CARD_TITLE.ends_with(" "), "заголовок без пробела справа");
+
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "первая задача".to_string(),
+                    priority: "high".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 1,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        app.state.mode = model::Mode::Node;
+
+        let area = ratatui::layout::Rect::new(4, 2, 40, 10);
+        let mut hits = Hits::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 14)).expect("terminal");
+        terminal
+            .draw(|frame| hits = draw_card(frame, &app, area))
+            .expect("draw");
+
+        // Рамка ставит заголовок с `x + 1`, значит `<` стоит на `x + 2`, а попадание начинается
+        // с пробела перед ним — чтобы в стрелку можно было попасть мышью.
+        let back = super::card_back(area);
+        assert_eq!(back.x, area.x + 1, "попадание не на стрелке");
+        assert_eq!(back.y, area.y);
+        assert!(back.width >= 3, "в стрелку не попасть");
+        assert_eq!(
+            hits.find(back.x + 1, back.y),
+            Some(Hit::Back),
+            "клик по стрелке не размечен как возврат"
+        );
+
+        // Слово «карточка» и текст ниже — не ссылка: промах мимо стрелки не уводит с карточки.
+        assert_ne!(hits.find(area.x + 8, area.y), Some(Hit::Back));
+        assert_ne!(hits.find(area.x + 5, area.y + 3), Some(Hit::Back));
+
+        // И на экране стрелка стоит именно там, где размечена.
+        let buffer = terminal.backend().buffer().clone();
+        let row: String = (0..buffer.area.width)
+            .map(|x| buffer[(x, area.y)].symbol())
+            .collect();
+        assert!(row.contains(" <- "), "стрелки нет в заголовке кадра: {row}");
     }
 
     /// Панель задачи под канбаном тоже листается: предел считается по её собственной ширине.
