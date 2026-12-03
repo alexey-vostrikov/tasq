@@ -315,7 +315,7 @@ impl App {
         if let Some(reference) = keep {
             self.select_by_id(&reference);
         }
-        self.reload_sidebar(conn, project)?;
+        self.reload_card(conn, project)?;
         Ok(())
     }
 
@@ -345,12 +345,12 @@ impl App {
         Ok(())
     }
 
-    /// Читает боковую панель для узла под курсором.
+    /// Читает содержимое карточки для узла под курсором.
     ///
     /// Три запроса на кадр, а не один сводный: цепочка, заметки и комментарии живут в разных
     /// модулях библиотеки (`overview::context`, `note::list`, `comment::list`), и собирать их
     /// одним SQL значило бы завести в интерфейсе второе правило о том, что считается контекстом.
-    fn reload_sidebar(
+    fn reload_card(
         &mut self,
         conn: &rusqlite::Connection,
         project: &crate::project::Project,
@@ -360,7 +360,7 @@ impl App {
         self.comments.clear();
         self.detail.clear();
         let reference = self.selected().map(|row| row.dot_id.clone());
-        // Другой узел — панели начинаются сверху. Проверка по «показанному» узлу, а не по факту
+        // Другой узел — текст начинается сверху. Проверка по «показанному» узлу, а не по факту
         // перечитывания: доска перечитывается на каждом тике (раз в четверть секунды), и сброс по
         // нему означал бы, что прокрутить панель невозможно вовсе.
         if self.shown != reference {
@@ -954,7 +954,7 @@ impl App {
         self.state.input.clear();
         self.state.results.clear();
         let project = self.project.clone().unwrap_or_else(|| project.clone());
-        if let Err(err) = self.reload_sidebar(conn, &project) {
+        if let Err(err) = self.reload_card(conn, &project) {
             self.fail(describe(&err));
         }
     }
