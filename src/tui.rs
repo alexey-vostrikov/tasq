@@ -1079,6 +1079,7 @@ fn draw_sidebar(
     hits.sidebar = hits::Pane {
         rows,
         max: height.saturating_sub(rows),
+        margin: 0,
     };
     hits.add(area, Hit::Sidebar);
     frame.render_widget(
@@ -1357,6 +1358,8 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
     let pane = Pane {
         rows: visible,
         max: total.saturating_sub(visible),
+        // Строка таблицы занимает одну экранную строку — запас как в списке.
+        margin: model::SCROLL_MARGIN,
     };
     let scroll = app::keep_visible(
         selected_flat.unwrap_or(0),
@@ -1461,7 +1464,13 @@ fn draw_kanban(
         // меньше узлов, чем строк по высоте; две строки при этом заняты рамкой.
         let visible = (usize::from(chunks[column_index].height.saturating_sub(2)) / 2).max(1);
         let max = column.rows.len().saturating_sub(visible);
-        let pane = Pane { rows: visible, max };
+        // Карточка канбана занимает две строки (адрес и название), поэтому запас — одна
+        // карточка: четыре означали бы восемь экранных строк, то есть почти весь экран.
+        let pane = Pane {
+            rows: visible,
+            max,
+            margin: 1,
+        };
         let selected = if column_index == app.state.column {
             app.state.row
         } else {
@@ -1627,6 +1636,7 @@ fn draw_detail(
     hits.detail = hits::Pane {
         rows,
         max: height.saturating_sub(rows),
+        margin: 0,
     };
     frame.render_widget(
         paragraph.scroll((offset_of(app.state.detail_scroll), 0)),

@@ -1274,7 +1274,9 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
 /// панели на три строки «четыре снизу» не оставили бы места самому списку.
 pub fn keep_visible(selected: usize, offset: usize, pane: hits::Pane) -> usize {
     let rows = pane.rows.max(1);
-    let margin = model::SCROLL_MARGIN.min(rows.saturating_sub(1) / 2);
+    // Запас — панели, а не правила: у таблицы строка занимает одну экранную строку, у канбана
+    // карточка две, и «четыре» там и здесь означают разное расстояние до края.
+    let margin = pane.margin.min(rows.saturating_sub(1) / 2);
     let mut offset = offset.min(pane.max);
     // Курсор выше видимой части (с запасом) — окно поднимается ровно настолько, чтобы запас
     // восстановился. Ниже — симметрично.
@@ -2478,7 +2480,11 @@ mod tests {
     /// одной и той же строке от верха — подняться по списку было нельзя.
     #[test]
     fn the_window_holds_still_while_the_cursor_is_inside() {
-        let pane = super::hits::Pane { rows: 10, max: 30 };
+        let pane = super::hits::Pane {
+            rows: 10,
+            max: 30,
+            margin: model::SCROLL_MARGIN,
+        };
         // Окно из десяти строк, запас 4: верхняя граница — курсор на пятой строке (индекс 4),
         // нижняя — на вкладке 5 от верха окна, то есть индекс `offset + 5`.
         // Курсор внутри окна — смещение не меняется.
@@ -2572,10 +2578,51 @@ mod tests {
         );
     }
 
+    /// В канбане запас — одна карточка, а не четыре: карточка занимает две экранные строки.
+    ///
+    /// При общем запасе «четыре» канбан прокручивался бы, когда до края ещё две карточки (четыре
+    /// строки) — то есть раньше, чем что-то реально ушло за край. Окно в пять карточек: пока
+    /// курсор на четвёртой, окно стоит; на пятой — едет на одну.
+    #[test]
+    fn the_kanban_keeps_one_card_below_the_cursor() {
+        let pane = super::hits::Pane {
+            rows: 5,
+            max: 15,
+            margin: 1,
+        };
+        assert_eq!(super::keep_visible(0, 0, pane), 0);
+        assert_eq!(
+            super::keep_visible(3, 0, pane),
+            0,
+            "курсор на четвёртой карточке — окно ещё стоит"
+        );
+        assert_eq!(
+            super::keep_visible(4, 0, pane),
+            1,
+            "на последней карточке окно едет, оставляя одну ниже"
+        );
+        // Вверх — симметрично: запас в одну карточку значит, что окно стоит, пока курсор на
+        // второй карточке окна, и поднимается, когда он уходит выше.
+        assert_eq!(
+            super::keep_visible(4, 3, pane),
+            3,
+            "курсор на второй карточке окна — окно стоит"
+        );
+        assert_eq!(
+            super::keep_visible(3, 3, pane),
+            2,
+            "выше запаса окно поднимается"
+        );
+    }
+
     /// Короткий список не прокручивается: окно всегда в начале.
     #[test]
     fn a_short_list_never_scrolls() {
-        let pane = super::hits::Pane { rows: 20, max: 0 };
+        let pane = super::hits::Pane {
+            rows: 20,
+            max: 0,
+            margin: model::SCROLL_MARGIN,
+        };
         assert_eq!(super::keep_visible(0, 0, pane), 0);
         assert_eq!(super::keep_visible(19, 0, pane), 0);
     }
@@ -2587,7 +2634,11 @@ mod tests {
     #[test]
     fn the_wheel_over_a_panel_scrolls_the_panel() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1", "DEMO-2"])]));
-        app.hits.sidebar = super::super::hits::Pane { rows: 6, max: 20 };
+        app.hits.sidebar = super::super::hits::Pane {
+            rows: 6,
+            max: 20,
+            margin: 0,
+        };
         app.hits.add(
             ratatui::layout::Rect::new(90, 0, 30, 40),
             super::super::hits::Hit::Sidebar,
@@ -2616,7 +2667,11 @@ mod tests {
     #[test]
     fn the_panel_stops_at_the_end_of_the_text() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
-        app.hits.detail = super::super::hits::Pane { rows: 4, max: 7 };
+        app.hits.detail = super::super::hits::Pane {
+            rows: 4,
+            max: 7,
+            margin: 0,
+        };
         app.state.view = model::View::Kanban;
         app.hits.add(
             ratatui::layout::Rect::new(0, 20, 60, 6),
@@ -2646,8 +2701,16 @@ mod tests {
     #[test]
     fn the_page_keys_scroll_the_visible_panel() {
         let mut app = App::new(board(vec![("todo", vec!["DEMO-1"])]));
-        app.hits.sidebar = super::super::hits::Pane { rows: 10, max: 30 };
-        app.hits.detail = super::super::hits::Pane { rows: 5, max: 40 };
+        app.hits.sidebar = super::super::hits::Pane {
+            rows: 10,
+            max: 30,
+            margin: 0,
+        };
+        app.hits.detail = super::super::hits::Pane {
+            rows: 5,
+            max: 40,
+            margin: 0,
+        };
 
         let page_down = || Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(app.step(page_down()), Outcome::Redraw);

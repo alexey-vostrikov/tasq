@@ -35,10 +35,17 @@ pub enum Hit {
 /// взятый из головы, промахивался бы мимо высоты панели, которая зависит от размера окна.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pane {
-    /// Сколько строк текста влезает в панель.
+    /// Сколько ЭЛЕМЕНТОВ СПИСКА влезает в панель: строк в таблице, карточек в колонке.
     pub rows: usize,
-    /// На сколько строк панель можно прокрутить: всё, что не влезло.
+    /// На сколько элементов панель можно прокрутить: всё, что не влезло.
     pub max: usize,
+    /// Запас между курсором и краем — в тех же элементах, не в экранных строках.
+    ///
+    /// Запас принадлежит панели, а не правилу движения, потому что цена элемента у панелей
+    /// разная: строка списка — одна экранная строка, карточка канбана — две (адрес и название).
+    /// Общий запас «четыре» в канбане означал бы восемь экранных строк, то есть почти весь экран
+    /// при окне в семь карточек: прокрутка начиналась бы раньше, чем что-то ушло за край.
+    pub margin: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -142,26 +149,59 @@ mod tests {
     #[test]
     fn absorbing_a_frame_keeps_the_measurements() {
         let part = Hits {
-            list: Pane { rows: 11, max: 29 },
-            columns: vec![Pane { rows: 4, max: 6 }],
+            list: Pane {
+                rows: 11,
+                max: 29,
+                margin: 4,
+            },
+            columns: vec![Pane {
+                rows: 4,
+                max: 6,
+                margin: 1,
+            }],
             ..Hits::default()
         };
 
         let mut whole = Hits::default();
         whole.absorb(part);
 
-        assert_eq!(whole.list, Pane { rows: 11, max: 29 });
-        assert_eq!(whole.columns, vec![Pane { rows: 4, max: 6 }]);
+        assert_eq!(
+            whole.list,
+            Pane {
+                rows: 11,
+                max: 29,
+                margin: 4,
+            }
+        );
+        assert_eq!(
+            whole.columns,
+            vec![Pane {
+                rows: 4,
+                max: 6,
+                margin: 1,
+            }]
+        );
     }
 
     /// Кадр, где панель не нарисована, не затирает измерение другого кадра нулём.
     #[test]
     fn an_empty_part_does_not_erase_the_measurement() {
         let mut whole = Hits {
-            list: Pane { rows: 11, max: 29 },
+            list: Pane {
+                rows: 11,
+                max: 29,
+                margin: 4,
+            },
             ..Hits::default()
         };
         whole.absorb(Hits::default());
-        assert_eq!(whole.list, Pane { rows: 11, max: 29 });
+        assert_eq!(
+            whole.list,
+            Pane {
+                rows: 11,
+                max: 29,
+                margin: 4,
+            }
+        );
     }
 }
