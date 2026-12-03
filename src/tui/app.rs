@@ -819,16 +819,41 @@ impl App {
         self.window_placed_by_hand = true;
         // Курсор не должен остаться за окном: список и колонка прокручиваются вместе с ним, и
         // «прокрутил, а выделения не видно» — это экран, на котором непонятно, что откроет Enter.
-        if matches!(pane, PaneId::List | PaneId::Column(_)) {
-            let rows = match pane {
-                PaneId::List => self.hits.list.rows,
-                PaneId::Column(index) => self.hits.columns.get(index).map_or(0, |value| value.rows),
-                _ => 0,
-            };
-            let here = self.state.rows_here();
-            if rows > 0 && here > 0 {
-                self.state.row = self.state.row.clamp(next, (next + rows - 1).min(here - 1));
+        //
+        // У списка и у колонки РАЗНЫЕ пространства номеров, и путать их нельзя. В колонке курсор —
+        // строка этой колонки. В списке строки показаны подряд, все колонки в одну ленту, поэтому
+        // окно живёт в плоских номерах: смещение 60 при трёх строках в колонке — это норма, а не
+        // ошибка, и `clamp(60, …)` по строкам колонки падал с «min > max».
+        match pane {
+            PaneId::List => {
+                let rows = self.hits.list.rows;
+                let total: usize = self.state.rows.iter().sum();
+                if rows > 0
+                    && total > 0
+                    && let Some((column, row)) =
+                        super::column_row_of(&self.board, next.min(total - 1))
+                {
+                    self.state.column = column;
+                    self.state.row = row;
+                }
             }
+            PaneId::Column(index) => {
+                let rows = self.hits.columns.get(index).map_or(0, |value| value.rows);
+                let here = self
+                    .board
+                    .columns
+                    .get(index)
+                    .map_or(0, |value| value.rows.len());
+                if rows > 0 && here > 0 {
+                    // Обе границы зажаты последней строкой: окно может быть прокручено дальше,
+                    // чем есть строк (кадр померил по прошлому состоянию), и тогда «видимая
+                    // строка» — это последняя строка, а не шестьдесят первая.
+                    let low = next.min(here - 1);
+                    let high = (next + rows - 1).min(here - 1);
+                    self.state.row = self.state.row.clamp(low, high);
+                }
+            }
+            _ => {}
         }
         Outcome::Redraw
     }
@@ -1771,6 +1796,83 @@ mod tests {
         assert_eq!(app.state.list_scroll, 0, "верх полосы — начало списка");
     }
 
+    /// Клик по полосе в списке на доске из НЕСКОЛЬКИХ колонок не падает и ставит курсор.
+    ///
+    /// Тут жила настоящая паника: `min > max` из `clamp`. В виде «список» строки всех колонок
+    /// показаны подряд, поэтому смещение окна — плоский номер (шестьдесят первая строка доски), а
+    /// курсор живёт номером внутри колонки (двадцать первая). Сравнивать их напрямую значит
+    /// требовать, чтобы курсор был не меньше шестьдесят первого в колонке из тридцати строк.
+    #[test]
+    fn a_scrollbar_click_in_a_multi_column_list_does_not_panic() {
+        let mut app = App::new(long_board(&[30, 30]));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).expect("terminal");
+        redraw(&mut app, &mut terminal);
+
+        let pane = app.hits.list;
+        assert!(pane.max > 0, "список не прокручивается — тест бессмыслен");
+
+        // Низ полосы — заведомо дальше, чем строк в первой колонке: это и есть условие паники.
+        let bar = (0..20)
+            .filter_map(|row| match app.hits.find(119, row) {
+                Some(super::super::hits::Hit::Scrollbar(bar)) => Some((row, bar)),
+                _ => None,
+            })
+            .next_back()
+            .expect("полосы нет в карте попаданий");
+        assert!(
+            bar.1.offset_at(bar.0) > app.state.rows_here(),
+            "низ полосы не выходит за первую колонку — паника не воспроизводится"
+        );
+
+        // Паника была бы здесь: `clamp` с перевёрнутыми границами.
+        app.step(Event::Mouse(mouse_click(119, bar.0)));
+        assert_eq!(app.state.list_scroll, pane.max, "окно не уехало в конец");
+        assert!(
+            app.selected().is_some(),
+            "после прокрутки полосой курсор не стоит ни на одной строке"
+        );
+    }
+
+    /// Полоса колонки канбана: границы зажаты последней строкой колонки, а не плоским номером.
+    #[test]
+    fn a_kanban_column_scrollbar_keeps_the_cursor_inside_the_column() {
+        let mut app = App::new(long_board(&[30, 1]));
+        app.state.view = model::View::Kanban;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).expect("terminal");
+        redraw(&mut app, &mut terminal);
+
+        let pane = app.hits.columns[0];
+        assert!(pane.max > 0, "колонка не прокручивается — тест бессмыслен");
+        // Где полоса колонки — знает только кадр: колонки делят ширину доски, и гадать про
+        // столбец значило бы проверять свою арифметику вместо раскладки.
+        let (x, bottom) = (crate::tui::PANEL_WIDTH..120)
+            .flat_map(|x| (0..20).map(move |row| (x, row)))
+            .filter(|(x, row)| {
+                matches!(
+                    app.hits.find(*x, *row),
+                    Some(super::super::hits::Hit::Scrollbar(
+                        super::super::hits::Bar {
+                            pane: super::super::hits::PaneId::Column(0),
+                            ..
+                        }
+                    ))
+                )
+            })
+            .max_by_key(|(_, row)| *row)
+            .expect("полосы колонки нет");
+
+        app.step(Event::Mouse(mouse_click(x, bottom)));
+        assert_eq!(app.state.column, 0, "курсор ушёл в другую колонку");
+        assert!(
+            app.state.row < app.state.rows[0],
+            "курсор за концом колонки: {} при {} строках",
+            app.state.row,
+            app.state.rows[0]
+        );
+    }
+
     /// Перетаскивание тянет полосу за собой: смещение меняется на каждом движении.
     #[test]
     fn dragging_the_scrollbar_moves_the_window() {
@@ -2012,6 +2114,34 @@ mod tests {
                     status: status.to_string(),
                     count: ids.len(),
                     rows: ids.into_iter().map(row).collect(),
+                })
+                .collect(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        }
+    }
+
+    /// Доска с заданным числом узлов в каждой колонке: `board` берёт список адресов, а здесь
+    /// удобнее задать количество.
+    fn long_board(sizes: &[usize]) -> Board {
+        Board {
+            project: "DEMO".to_string(),
+            columns: sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| BoardColumn {
+                    status: if index == 0 {
+                        "todo".to_string()
+                    } else {
+                        format!("status{index}")
+                    },
+                    count: *size,
+                    rows: (0..*size)
+                        .map(|n| row(&format!("DEMO-{}", index * 100 + n)))
+                        .collect(),
                 })
                 .collect(),
             overdue: 0,
