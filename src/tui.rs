@@ -1282,7 +1282,7 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
     let Some(row) = app.selected() else {
         frame.render_widget(
             Paragraph::new("узел не выбран")
-                .style(theme.dim_style())
+                .style(theme.dim_style().bg(theme.background))
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
@@ -1440,14 +1440,20 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             }),
         );
     }
+    // Фон панели — фон ТЕМЫ, а не терминала. Зебра таблиц считается от `theme.background` (полосы
+    // на 5 % темнее и светлее основы), и без закрашенной основы полосы висели цветными
+    // прямоугольниками на чужом фоне: цифры были из темы, а вокруг стоял цвет терминала.
     frame.render_widget(
-        Paragraph::new(lines).scroll((offset_of(offset), 0)).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(theme.focus_style())
-                .title(CARD_TITLE)
-                .title_bottom(card_hint(area, theme)),
-        ),
+        Paragraph::new(lines)
+            .style(Style::default().bg(theme.background))
+            .scroll((offset_of(offset), 0))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(theme.focus_style())
+                    .title(CARD_TITLE)
+                    .title_bottom(card_hint(area, theme)),
+            ),
         area,
     );
     // Стрелка — то же, что `Esc`: уводит с карточки на доску. Отдельное попадание, а не вся
@@ -2314,6 +2320,60 @@ mod tests {
         assert!(text.contains("важно"), "жирное слово потеряно: {text}");
         assert!(!text.contains('*'), "звёздочки остались на экране: {text}");
         assert!(!text.contains("## "), "решётки остались на экране: {text}");
+    }
+
+    /// Фон карточки — фон ТЕМЫ, а полосы таблицы — от него же.
+    ///
+    /// Проверяется буфером: зебра считается от `theme.background` (полосы на 5 % темнее и светлее
+    /// основы), и пока тело панели не закрашено, полосы висят цветными прямоугольниками на фоне
+    /// терминала — цифры из темы, а вокруг чужой цвет. Это и было «цвета таблиц не соответствуют
+    /// теме».
+    #[test]
+    fn the_card_background_comes_from_the_theme() {
+        let app = card_with_comment(
+            "| статус | смысл |\n|---|---|\n| done | готово |\n| todo | в работе |",
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 50, 26);
+        let mut terminal = Terminal::new(TestBackend::new(50, 26)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let theme = app.theme;
+
+        // Внутри панели нет ячейки с фоном терминала: основа закрашена темой.
+        for y in 1..25u16 {
+            for x in 1..49u16 {
+                let cell = &buffer[(x, y)];
+                assert_ne!(
+                    cell.bg,
+                    Color::Reset,
+                    "ячейка ({x},{y}) без фона темы: {:?}",
+                    cell.symbol()
+                );
+            }
+        }
+
+        // И среди фонов есть И основа темы, И обе полосы зебры — иначе чередования нет.
+        let mut backgrounds: Vec<Color> = (1..25u16)
+            .flat_map(|y| (1..49u16).map(move |x| (x, y)))
+            .map(|(x, y)| buffer[(x, y)].bg)
+            .collect();
+        backgrounds.sort_by_key(|color| match color {
+            Color::Rgb(r, g, b) => u32::from(*r) << 16 | u32::from(*g) << 8 | u32::from(*b),
+            _ => 0,
+        });
+        backgrounds.dedup();
+        assert!(
+            backgrounds.contains(&theme.background),
+            "основа темы не закрашена: {backgrounds:?}"
+        );
+        assert!(
+            backgrounds.contains(&theme.zebra(0)) && backgrounds.contains(&theme.zebra(1)),
+            "полос зебры нет: {backgrounds:?}"
+        );
     }
 
     /// Подсказка живёт В НИЖНЕЙ РАМКЕ, а не в последней строке содержимого.

@@ -1099,6 +1099,25 @@ mod tests {
         );
     }
 
+    /// Широкая после сжатия таблица обязана получить полосу: иначе её хвост недостижим.
+    #[test]
+    fn a_table_wider_than_its_floor_gets_a_band() {
+        let source = "| инфраструктурная | эксплуатационная | разработческая |\n|---|---|---|\n| a | b | c |";
+        let blocks = parse(source, Style::default(), Style::default());
+        let rendered = render(&blocks, &look(40, None, &no_zebra, &no_shift, 0));
+        let span = &rendered.tables[0];
+        assert!(
+            span.width > 40,
+            "таблица не шире окна: {} при 40",
+            span.width
+        );
+        assert!(
+            span.band.is_some(),
+            "у таблицы {} знаков при окне 40 нет полосы",
+            span.width
+        );
+    }
+
     /// Узкая панель не превращает таблицу в палки: сетка остаётся сеткой, шире окна — и всё.
     #[test]
     fn a_narrow_pane_keeps_the_grid() {
