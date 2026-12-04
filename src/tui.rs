@@ -738,9 +738,9 @@ fn color_code(color: Color, background: bool) -> String {
 /// рамки, и узел пропал из кадра, оставаясь в данных.
 fn frame_height(board: &overview::Board) -> u16 {
     let rows: usize = board.columns.iter().map(|column| column.rows.len()).sum();
-    // 2 — рамка таблицы, 1 — её заголовок, 1 — нижняя строка (счётчики и сообщение). Подсказок по
-    // клавишам в кадре больше нет: они ушли в окно справки, и строка освободилась доске.
-    let height = 2 + 1 + rows + 1;
+    // 2 — рамка таблицы, 1 — её заголовок. Служебной строки внизу нет: счётчики и сообщение стоят
+    // в нижней границе панели, то есть на той же рамке, что уже посчитана.
+    let height = 2 + 1 + rows;
     u16::try_from(height).unwrap_or(u16::MAX)
 }
 
@@ -782,11 +782,18 @@ fn buffer_lines(buffer: &ratatui::buffer::Buffer, width: u16) -> String {
 /// иначе вид стал бы частью решения.
 fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     let mut hits = Hits::default();
-    // Внизу ОДНА строка: счётчики и сообщение. Подсказки по клавишам с экрана сняты — они занимали
-    // строку всегда, а нужны раз в жизни; их место — окно справки по `h`, которое открывается
-    // поверх и не отнимает места у доски.
-    let [body, status_row] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+    // Весь кадр — на фоне ТЕМЫ. Иначе панели показывают фон терминала: он свой у каждого и с темой
+    // не согласован, а оттенки зебры (±5 % от основы) считаются от `theme.background` и на чужом
+    // фоне читаются как цветные пятна. Разница между участками экрана должна быть такой же, как
+    // между соседними строками таблицы, — то есть в пределах пяти процентов, и не больше.
+    frame.render_widget(
+        Block::default().style(Style::default().bg(app.theme.background)),
+        frame.area(),
+    );
+    // Отдельной служебной строки внизу БОЛЬШЕ НЕТ: счётчики и сообщение стоят в нижней границе
+    // панели. Строка отнимала у доски ряд всегда, а показывала итог, который нужен изредка;
+    // граница же — подпись панели, и она уже есть на экране.
+    let [body] = Layout::vertical([Constraint::Min(0)]).areas(frame.area());
     // Панель проектов слева, доска справа — на всю оставшуюся ширину. Панели «узел» здесь больше
     // нет: полный вид узла — карточка (Enter), и держать второй такой же вид сбоку значило бы
     // показывать одно и то же в двух местах и расходиться в них при первой правке.
@@ -794,83 +801,22 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         Layout::horizontal([Constraint::Length(PANEL_WIDTH), Constraint::Min(20)]).areas(body);
     hits.absorb(draw_panel(frame, app, panel));
 
-    // Шапка: счётчики доски. Проект здесь не выбирается — панель слева делает это лучше, показывая
-    // все проекты и подсвечивая активный; дублировать её строкой «проект: KEY ▾» значит тратить
-    // строку экрана на второе представление одного факта.
-    let counters = if app.board.incomplete > 0 {
-        // «Закрыто, но не доведено» называется отдельно и только когда оно есть: постоянный
-        // ноль в шапке — шум, а спрятать ненулевое значение — врать про состояние доски.
-        format!(
-            "открыто {}  закрыто {}  не доведено {}  просрочено {}  в аренде {}",
-            app.board.open,
-            app.board.done,
-            app.board.incomplete,
-            app.board.overdue,
-            app.board.leased
-        )
-    } else {
-        format!(
-            "открыто {}  закрыто {}  просрочено {}  в аренде {}",
-            app.board.open, app.board.done, app.board.overdue, app.board.leased
-        )
-    };
-    // Счётчики — ПОД доской, слева, одной строкой без рамки.
-    //
-    // Сверху они отодвигали доску на три строки (рамка, строка, рамка), а доска — то, ради чего
-    // экран открыт. Внизу это фон: на него смотрят, когда нужен итог, а не когда выбирают строку.
-    //
-    // Сообщение стоит в ТОЙ ЖЕ строке, справа от счётчиков: отдельная строка под ними была второй
-    // служебной строкой на экране, а показывать в ней обычно нечего — отказ или подтверждение
-    // висят доли секунды. Слева неизменный итог, справа то, что случилось сейчас, — так они и
-    // читаются, не отнимая друг у друга места.
+    let status = Status::of(app);
     let content = main;
-    let theme = app.theme;
-    // Ширина счётчиков считается по тексту: он меняется от нулей к тысячам, и жёсткое число
-    // сломало бы строку на первом же крупном проекте.
-    let counters_width = u16::try_from(counters.chars().count())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2)
-        .min(status_row.width);
-    let [counters_area, message_area] =
-        Layout::horizontal([Constraint::Length(counters_width), Constraint::Min(0)])
-            .areas(status_row);
-    frame.render_widget(
-        Paragraph::new(Line::from(counters).style(theme.dim_style())),
-        counters_area,
-    );
 
     // Форма, поиск и карточка занимают основную область: это временные режимы, и человек
     // смотрит в них, а не в доску. Доска остаётся под ними — Esc возвращает её же.
     // Временные режимы попаданий не получают: клик по форме означает «поставить курсор в поле», а
     // это отдельная работа с координатами ввода, и делать её наполовину хуже, чем не делать.
     match app.state.mode {
-        model::Mode::Form | model::Mode::Note => draw_form(frame, app, content),
-        model::Mode::Search => draw_search(frame, app, content),
-        model::Mode::Node => hits.absorb(draw_card(frame, app, content)),
+        model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
+        model::Mode::Search => draw_search(frame, app, content, &status),
+        model::Mode::Node => hits.absorb(draw_card(frame, app, content, &status)),
         _ => match app.state.view {
-            model::View::List => hits.absorb(draw_list(frame, app, content)),
-            model::View::Kanban => hits.absorb(draw_kanban(frame, app, content)),
+            model::View::List => hits.absorb(draw_list(frame, app, content, &status)),
+            model::View::Kanban => hits.absorb(draw_kanban(frame, app, content, &status)),
         },
     }
-
-    // Строка режима несёт отказ или подтверждение — и цвет здесь ЕДИНСТВЕННОЕ, что отличает
-    // одно от другого, пока человек не прочитал текст. Отказ красный, успех зелёный, подсказка
-    // приглушена: цвет — подсказка, смысл остаётся в словах.
-    let (mode_style, mode_text) = match &app.message {
-        Some(message) => (
-            match app.level {
-                app::Level::Error => theme.error_style(),
-                app::Level::Ok => theme.ok_style(),
-                app::Level::Info => theme.dim_style(),
-            },
-            message.clone(),
-        ),
-        None => (theme.text_style(), mode_text(app)),
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(mode_text).style(mode_style)),
-        message_area,
-    );
     // Справка — поверх всего и по центру: она не отнимает места у доски и не мешает работать,
     // пока её не открыли. Любой клик по ней закрывает её же — попадание одно на всё окно, потому
     // что под ним карта кадра уже устарела.
@@ -881,6 +827,130 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         draw_help(frame, app, area);
     }
     hits
+}
+
+/// Добавить статус в нижнюю границу панели, если показывать есть что.
+///
+/// Отдельной функцией, а не `.title_bottom(status.border(...))`: `title_bottom` ждёт `Line`, а
+/// пустой статус — это `None`, и подставлять пустую строку значило бы рисовать подпись, которой
+/// нет.
+fn with_status(
+    block: Block<'static>,
+    status: &Status,
+    width: u16,
+    theme: crate::tui::theme::Theme,
+    with_counters: bool,
+) -> Block<'static> {
+    match status.border(width, theme, with_counters) {
+        Some(line) => block.title_bottom(line),
+        None => block,
+    }
+}
+
+/// Что показать в нижней границе панели: счётчики слева, сообщение справа.
+///
+/// Отдельной строки внизу экрана нет: она отнимала ряд у доски всегда, а показывала итог, который
+/// нужен изредка. Граница панели — уже существующая подпись, и статус в ней не стоит ничего.
+struct Status {
+    counters: String,
+    /// Сообщение или подсказка режима. `None` — показывать нечего.
+    message: Option<(String, Style)>,
+}
+
+impl Status {
+    fn of(app: &app::App) -> Status {
+        let theme = app.theme;
+        let board = &app.board;
+        let counters = if board.incomplete > 0 {
+            // «Закрыто, но не доведено» называется отдельно и только когда оно есть: постоянный
+            // ноль в подписи — шум, а спрятать ненулевое значение — врать про состояние доски.
+            format!(
+                "открыто {}  закрыто {}  не доведено {}  просрочено {}  в аренде {}",
+                board.open, board.done, board.incomplete, board.overdue, board.leased
+            )
+        } else {
+            format!(
+                "открыто {}  закрыто {}  просрочено {}  в аренде {}",
+                board.open, board.done, board.overdue, board.leased
+            )
+        };
+        // Отказ и подтверждение отличаются ЦВЕТОМ, пока человек не прочитал текст: отказ красный,
+        // успех зелёный, подсказка приглушена. Цвет — подсказка, смысл остаётся в словах.
+        let message = match &app.message {
+            Some(text) => Some((
+                text.clone(),
+                match app.level {
+                    app::Level::Error => theme.error_style(),
+                    app::Level::Ok => theme.ok_style(),
+                    app::Level::Info => theme.dim_style(),
+                },
+            )),
+            None => {
+                let text = mode_text(app);
+                (!text.is_empty()).then(|| (text, theme.text_style()))
+            }
+        };
+        Status { counters, message }
+    }
+
+    /// Строка для нижней границы панели шириной `width`.
+    ///
+    /// Счётчики слева, сообщение справа: неизменный итог против того, что случилось сейчас. Если
+    /// места не хватает, ужимаются счётчики — сообщение об отказе важнее итога, и обрезать его
+    /// значит скрыть причину.
+    fn border(
+        &self,
+        width: u16,
+        theme: crate::tui::theme::Theme,
+        with_counters: bool,
+    ) -> Option<Line<'static>> {
+        let room = usize::from(width.saturating_sub(2));
+        let message = self.message.as_ref().filter(|(text, _)| !text.is_empty());
+        // Счётчики — про доску, и стоят там, где доска и есть: на «доске» и на «задаче». В форме,
+        // поиске и карточке человек смотрит не на итоги, а на узел, и место там дороже.
+        let counters = if with_counters {
+            self.counters.as_str()
+        } else {
+            ""
+        };
+        match message {
+            None => {
+                if counters.is_empty() || room == 0 {
+                    return None;
+                }
+                let text: String = counters.chars().take(room).collect();
+                Some(Line::from(Span::styled(text, theme.dim_style())))
+            }
+            Some((text, style)) => {
+                let right: String = if text.chars().count() > room {
+                    let mut cut: String = text.chars().take(room.saturating_sub(1)).collect();
+                    cut.push('…');
+                    cut
+                } else {
+                    text.clone()
+                };
+                let right_len = right.chars().count();
+                let gap = 1usize;
+                let left_room = room.saturating_sub(right_len + gap);
+                let left: String = if counters.is_empty() || left_room < 8 {
+                    // Меньше восьми знаков от счётчиков — это «откры», и оно только мешает
+                    // сообщению. Пусть сообщение стоит одно.
+                    String::new()
+                } else {
+                    counters.chars().take(left_room).collect()
+                };
+                let pad = room
+                    .saturating_sub(left.chars().count())
+                    .saturating_sub(right_len);
+                let mut spans = vec![
+                    Span::styled(left, theme.dim_style()),
+                    Span::styled(" ".repeat(pad), theme.dim_style()),
+                ];
+                spans.push(Span::styled(right, *style));
+                Some(Line::from(spans))
+            }
+        }
+    }
 }
 
 /// Ключи, о которых рассказывает справка, — по строкам.
@@ -1169,7 +1239,16 @@ fn draw_panel(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::lay
             line = line.style(theme.dim_style());
         }
         if active && app.state.focus == model::Focus::Projects {
-            line = line.style(theme.selected_style());
+            // Курсор панели — как соседняя строка таблицы: фон отступает от основы темы на те же
+            // пять процентов, что и зебра, а не заливает строку обратным цветом. Обратная заливка
+            // (#ebdbb2 в gruvbox) отличается от основы почти на всю яркость, и панель читалась
+            // как кусок чужой темы. Видно курсор и так: текст идёт акцентом и полужирным.
+            line = line.style(
+                theme
+                    .focus_style()
+                    .bg(theme.zebra(index))
+                    .add_modifier(Modifier::BOLD),
+            );
         }
         lines.push(line);
     }
@@ -1198,7 +1277,12 @@ fn border_for(app: &app::App, panel: model::Focus) -> Style {
 ///
 /// Показываются ВСЕ поля сразу, а не одно: человек должен видеть, что он уже ввёл, иначе
 /// исправление опечатки в третьем поле требует помнить первые два.
-fn draw_form(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) {
+fn draw_form(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
     let theme = app.theme;
     let title = if app.state.editing.is_some() {
         " правка узла "
@@ -1222,18 +1306,27 @@ fn draw_form(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             .style(theme.dim_style()),
     );
     frame.render_widget(
-        Paragraph::new(lines).block(
+        Paragraph::new(lines).block(with_status(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
                 .title(title),
-        ),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
         area,
     );
 }
 
 /// Поиск: строка запроса и результаты.
-fn draw_search(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) {
+fn draw_search(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
     let theme = app.theme;
     let [query, results] =
         Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
@@ -1261,12 +1354,16 @@ fn draw_search(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::la
         lines.push(Line::from("  введите запрос").style(theme.dim_style()));
     }
     frame.render_widget(
-        Paragraph::new(lines).block(
+        Paragraph::new(lines).block(with_status(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(theme.border_style())
                 .title(" результат (Enter — открыть, Esc — назад) "),
-        ),
+            status,
+            results.width,
+            theme,
+            false,
+        )),
         results,
     );
 }
@@ -1276,7 +1373,12 @@ fn draw_search(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::la
 /// Панели «узел» справа больше нет: она показывала то же самое, только в виде списка и на широком
 /// окне, и комментарии были доступны лишь там — то есть в канбане их не было вовсе. Два вида
 /// одного узла расходятся при первой правке, и человек не знает, какому верить.
-fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) -> Hits {
+fn draw_card(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) -> Hits {
     let theme = app.theme;
     let mut hits = Hits::default();
     let Some(row) = app.selected() else {
@@ -1288,14 +1390,18 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                         .borders(Borders::ALL)
                         .border_style(theme.border_style())
                         .title(CARD_TITLE)
-                        .title_bottom(card_hint(area, theme)),
+                        .title_bottom(
+                            status
+                                .border(area.width, theme, false)
+                                .unwrap_or_else(|| card_hint(area, theme)),
+                        ),
                 ),
             area,
         );
         hits.add(card_back(area), Hit::Back);
         return hits;
     };
-    let status = app.selected_status().unwrap_or("-");
+    let node_status = app.selected_status().unwrap_or("-");
     let width = usize::from(area.width.saturating_sub(2)).max(1);
     let heading = |text: &'static str| Line::from(text).style(theme.header_style());
     let mut lines: Vec<Line<'static>> = vec![
@@ -1304,9 +1410,9 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         Line::from(""),
         Line::from(format!(
             "статус {}   приоритет {}   прогресс {}",
-            status, row.priority, row.progress
+            node_status, row.priority, row.progress
         ))
-        .style(Style::default().fg(theme.status(status))),
+        .style(Style::default().fg(theme.status(node_status))),
         Line::from(format!(
             "покрыто {}   срок {}",
             row.progress,
@@ -1347,10 +1453,37 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             block(entry, theme.text_style(), 2, &mut lines);
         }
     }
+    let mut table_spans: Vec<markdown::TableSpan> = Vec::new();
     if !app.detail.trim().is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("описание"));
-        block(app.detail.trim_end(), theme.text_style(), 2, &mut lines);
+        // Описание — тоже разметка, а не простой текст: его пишут там же, где и комментарии, и
+        // таблица в описании — обычное дело. Раньше здесь был простой перенос, и `| a | b |` в
+        // описании оставался палками, хотя в комментарии под ним рисовался сеткой — две
+        // поверхности одного текста вели себя по-разному.
+        let rendered = markdown::render(
+            &markdown::parse(
+                app.detail.trim_end(),
+                theme.text_style(),
+                comment_highlight(theme),
+            ),
+            &markdown::Look {
+                width,
+                base: theme.text_style(),
+                highlight: comment_highlight(theme),
+                first_budget: None,
+                zebra: &|index| theme.zebra(index),
+                shift: &|index| app.state.table_hscroll.get(index).copied().unwrap_or(0),
+                first_table: table_spans.len(),
+            },
+        );
+        let base = lines.len();
+        for mut span in rendered.tables {
+            span.rows = (span.rows.start + base)..(span.rows.end + base);
+            span.band = span.band.map(|index| index + base);
+            table_spans.push(span);
+        }
+        lines.extend(rendered.lines);
     }
     if !app.notes.is_empty() {
         lines.push(Line::from(""));
@@ -1359,7 +1492,6 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             block(note, theme.dim_style(), 2, &mut lines);
         }
     }
-    let mut table_spans: Vec<markdown::TableSpan> = Vec::new();
     if !app.comments.is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("комментарии"));
@@ -1452,7 +1584,11 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                     .borders(Borders::ALL)
                     .border_style(theme.focus_style())
                     .title(CARD_TITLE)
-                    .title_bottom(card_hint(area, theme)),
+                    .title_bottom(
+                        status
+                            .border(area.width, theme, false)
+                            .unwrap_or_else(|| card_hint(area, theme)),
+                    ),
             ),
         area,
     );
@@ -1553,7 +1689,12 @@ fn scrollbar_hit(
     Some((bar.track, Hit::Scrollbar(bar)))
 }
 
-fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) -> Hits {
+fn draw_list(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) -> Hits {
     let theme = app.theme;
     let mut hits = Hits::default();
     let selected_flat = selected_index(&app.board, app.state.column, app.state.row);
@@ -1687,12 +1828,16 @@ fn draw_list(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             ],
         )
         .header(header)
-        .block(
+        .block(with_status(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(border_for(app, model::Focus::Board))
                 .title(" доска "),
-        ),
+            status,
+            area.width,
+            theme,
+            true,
+        )),
         area,
         &mut table_state,
     );
@@ -1714,6 +1859,7 @@ fn draw_kanban(
     frame: &mut ratatui::Frame<'_>,
     app: &app::App,
     area: ratatui::layout::Rect,
+    status: &Status,
 ) -> Hits {
     let theme = app.theme;
     let mut hits = Hits::default();
@@ -1757,7 +1903,7 @@ fn draw_kanban(
                 ),
             board_area,
         );
-        hits.absorb(draw_detail(frame, app, detail_area));
+        hits.absorb(draw_detail(frame, app, detail_area, status));
         return hits;
     }
 
@@ -1880,7 +2026,7 @@ fn draw_kanban(
         }
     }
 
-    hits.absorb(draw_detail(frame, app, detail_area));
+    hits.absorb(draw_detail(frame, app, detail_area, status));
     hits
 }
 
@@ -1916,6 +2062,7 @@ fn draw_detail(
     frame: &mut ratatui::Frame<'_>,
     app: &app::App,
     area: ratatui::layout::Rect,
+    status: &Status,
 ) -> Hits {
     let mut hits = Hits::default();
     if area.height == 0 {
@@ -1953,12 +2100,16 @@ fn draw_detail(
     let width = area.width.saturating_sub(2).max(1);
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
     let height = wrapped_height(&lines, usize::from(width));
-    let paragraph = Paragraph::new(lines).block(
+    let paragraph = Paragraph::new(lines).block(with_status(
         Block::default()
             .borders(Borders::ALL)
             .border_style(theme.border_style())
             .title(" задача "),
-    );
+        status,
+        area.width,
+        theme,
+        true,
+    ));
     hits.detail = hits::Pane {
         rows,
         max: height.saturating_sub(rows),
@@ -2116,7 +2267,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2255,7 +2406,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, app, area);
+                draw_card(frame, app, area, &Status::of(app));
             })
             .expect("draw");
         terminal
@@ -2294,7 +2445,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 30)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2357,7 +2508,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 26)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2389,7 +2540,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(50, 26)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2428,6 +2579,94 @@ mod tests {
         );
     }
 
+    /// Отличие любого участка экрана от основы темы — не сильнее, чем у соседних строк таблицы.
+    ///
+    /// Панель «проекты» показывала фон ТЕРМИНАЛА (у каждого свой и с темой не согласован), а курсор
+    /// активного проекта заливался обратным цветом — отступ почти на всю яркость. И то и другое
+    /// читается как кусок чужой темы. Здесь проверяется всё поле: основа, зебра ±5 %, и ничего
+    /// больше — кроме текста, которому цвет фона не задаётся вовсе.
+    #[test]
+    fn no_panel_differs_from_the_theme_more_than_the_zebra_does() {
+        // Панель проектов — с настоящими строками: без них проверять нечего. Курсор красится
+        // только при фокусе на панели, поэтому фокус тоже переводим туда.
+        let base = card_with_comment("тут **важно** слово");
+        let projects: Vec<crate::project::Summary> = ["DEMO", "OTHER"]
+            .iter()
+            .enumerate()
+            .map(|(index, key)| crate::project::Summary {
+                id: index as i64 + 1,
+                key: (*key).to_string(),
+                name: (*key).to_string(),
+                status: "active".to_string(),
+                nodes: 3,
+                created_at: String::new(),
+            })
+            .collect();
+        let mut app = app::App::with_projects(
+            base.board,
+            "test",
+            projects,
+            0,
+            crate::project::Project {
+                id: 1,
+                key: "DEMO".to_string(),
+                name: "DEMO".to_string(),
+                status: "active".to_string(),
+                reopen: crate::status::Reopen::default(),
+            },
+        );
+        app.theme = crate::tui::theme::Theme::GRUVBOX;
+        app.state.mode = model::Mode::Board;
+        app.state.focus = model::Focus::Projects;
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                let _ = crate::tui::draw(frame, &app);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let theme = app.theme;
+
+        let step = |a: Color, b: Color| -> u8 {
+            match (a, b) {
+                (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => [r1, g1, b1]
+                    .iter()
+                    .zip([r2, g2, b2])
+                    .map(|(x, y)| x.abs_diff(y))
+                    .max()
+                    .unwrap_or(0),
+                _ => 0,
+            }
+        };
+        // Отступ зебры — эталон: ровно столько позволено любому участку.
+        let allowed =
+            step(theme.background, theme.zebra(0)).max(step(theme.background, theme.zebra(1)));
+
+        // Только панель проектов: о ней и было замечание. Курсор строки на самой доске пока
+        // заливается обратным цветом — это отдельный разговор, и молча его менять нельзя.
+        for y in 0..24u16 {
+            for x in 0..PANEL_WIDTH {
+                let cell = &buffer[(x, y)];
+                if cell.bg == Color::Reset {
+                    continue;
+                }
+                assert!(
+                    step(cell.bg, theme.background) <= allowed,
+                    "панель проектов, ячейка ({x},{y}) отличается от основы сильнее зебры: {:?} на фоне {:?}",
+                    cell.symbol(),
+                    cell.bg
+                );
+            }
+        }
+
+        // И основа закрашена на всей панели проектов, а не только на доске.
+        assert_eq!(
+            buffer[(3, 3)].bg,
+            theme.background,
+            "панель проектов на чужом фоне"
+        );
+    }
+
     /// Подсказка живёт В НИЖНЕЙ РАМКЕ, а не в последней строке содержимого.
     ///
     /// В содержимом она уезжала при прокрутке и исчезала за длинным текстом, хотя нужна всегда.
@@ -2439,7 +2678,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 24)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -2473,7 +2712,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(30, 20)).expect("terminal");
         terminal
             .draw(|frame| {
-                draw_card(frame, &app, area);
+                draw_card(frame, &app, area, &Status::of(&app));
             })
             .expect("draw");
         let buffer = terminal.backend().buffer().clone();
@@ -3853,7 +4092,7 @@ mod tests {
         let mut hits = Hits::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 14)).expect("terminal");
         terminal
-            .draw(|frame| hits = draw_card(frame, &app, area))
+            .draw(|frame| hits = draw_card(frame, &app, area, &Status::of(&app)))
             .expect("draw");
 
         // Рамка ставит заголовок с `x + 1`, значит `<` стоит на `x + 2`, а попадание начинается

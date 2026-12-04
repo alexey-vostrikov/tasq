@@ -95,11 +95,14 @@ impl Theme {
         name: "default",
         text: Color::Gray,
         dim: Color::DarkGray,
-        border: Color::Gray,
-        focus: Color::LightBlue,
-        header: Color::LightBlue,
+        border: Color::DarkGray,
+        // Акценты этой темы — оттенки ТЕКСТА, а не своя краска. `LightBlue` (#5c5cff) приносил
+        // в кадр насыщенный синий, которого в тексте нет, и рамка фокуса читалась как кусок
+        // чужой палитры. Теперь акцент отличается от текста только яркостью и начертанием.
+        focus: Color::White,
+        header: Color::Gray,
         selected_fg: Color::Black,
-        selected_bg: Color::LightBlue,
+        selected_bg: Color::Gray,
         background: Color::Rgb(28, 28, 28),
         fresh: Color::LightCyan,
         active: Color::LightYellow,
@@ -118,11 +121,11 @@ impl Theme {
         name: "default-light",
         text: Color::Black,
         dim: Color::Gray,
-        border: Color::Black,
-        focus: Color::Blue,
+        border: Color::Gray,
+        focus: Color::Black,
         header: Color::Black,
         selected_fg: Color::White,
-        selected_bg: Color::Blue,
+        selected_bg: Color::Black,
         background: Color::Rgb(244, 244, 244),
         fresh: Color::Blue,
         // Жёлтый, а не красный: красный в этой теме занят блокировкой и ошибкой, и «работа
@@ -361,6 +364,43 @@ mod tests {
     }
 
     /// Чередование строк сдвигает фон на 5 % и не проваливается в серый на светлых темах.
+    /// Несёт ли цвет собственный оттенок: синий, зелёный, оранжевый — да; серый и белый — нет.
+    ///
+    /// Нужно, чтобы отличить «акцент в тоне текста» от «акцента из чужой палитры» там, где цвет
+    /// задан именем терминала и RGB у него нет.
+    fn has_own_hue(color: Color) -> bool {
+        match color {
+            Color::Rgb(r, g, b) => r != g || g != b,
+            Color::Gray | Color::DarkGray | Color::Black | Color::White => false,
+            Color::Reset => false,
+            _ => true,
+        }
+    }
+
+    /// В теме по умолчанию акценты не приносят своего оттенка.
+    ///
+    /// `default` — тема, которая ничего не навязывает: цвета терминала. Насыщенный `LightBlue`
+    /// (#5c5cff) в роли рамки фокуса и заливки выделения спорил с текстом: в кадре появлялся
+    /// тон, которого в остальном тексте нет. Акцент здесь — оттенок ТЕКСТА, отличие только в
+    /// яркости и начертании; так же считаются зебра и подсветка жирного.
+    #[test]
+    fn the_default_theme_keeps_its_accents_neutral() {
+        for theme in [Theme::DEFAULT, Theme::DEFAULT_LIGHT] {
+            for (name, color) in [
+                ("focus", theme.focus),
+                ("header", theme.header),
+                ("selected_bg", theme.selected_bg),
+            ] {
+                assert!(
+                    !has_own_hue(color),
+                    "тема {}: акцент {name} приносит свой оттенок {color:?}, а должен быть \
+                     оттенком текста",
+                    theme.name
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_zebra_shift_follows_the_background() {
         // Основа gruvbox — #282828: чётная строка на 5 % темнее, нечётная на 5 % светлее.
