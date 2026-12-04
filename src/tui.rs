@@ -1370,7 +1370,7 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                 comment,
                 area.width.saturating_sub(2),
                 theme.dim_style(),
-                Style::default().fg(theme.header),
+                comment_highlight(theme),
                 &|index| theme.zebra(index),
                 &|index| app.state.table_hscroll.get(index).copied().unwrap_or(0),
                 table_spans.len(),
@@ -1464,6 +1464,15 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         hits.add(rect, hit);
     }
     hits
+}
+
+/// Чем подсвечивается `**жирный**` в комментарии.
+///
+/// Цвет ОСНОВНОГО текста: комментарий набран приглушённым оттенком того же тона, и важное слово
+/// отличается от него яркостью, а не чужим цветом. Раньше здесь стоял `theme.header` — цвет шапки
+/// таблиц; в gruvbox и nord он голубой, и подсветка читалась как взятая из другой палитры.
+fn comment_highlight(theme: crate::tui::theme::Theme) -> Style {
+    Style::default().fg(theme.text)
 }
 
 /// Клавиши карточки — подписью в нижней границе рамки.
@@ -2320,6 +2329,49 @@ mod tests {
         assert!(text.contains("важно"), "жирное слово потеряно: {text}");
         assert!(!text.contains('*'), "звёздочки остались на экране: {text}");
         assert!(!text.contains("## "), "решётки остались на экране: {text}");
+    }
+
+    /// Жирный подсвечен цветом ОСНОВНОГО текста, а не шапки: комментарий набран приглушённым
+    /// оттенком того же тона, и важное отличается от него яркостью, а не чужим цветом.
+    ///
+    /// В gruvbox и nord «шапка» — голубая, и подсветка выглядела взятой из другой палитры.
+    #[test]
+    fn the_bold_highlight_uses_the_main_text_colour() {
+        let theme = crate::tui::theme::Theme::GRUVBOX;
+        assert_eq!(
+            comment_highlight(theme).fg,
+            Some(theme.text),
+            "подсветка не цветом основного текста"
+        );
+        assert_ne!(
+            comment_highlight(theme).fg,
+            Some(theme.header),
+            "подсветка цветом шапки — тем самым голубым"
+        );
+
+        // И на экране: само слово набрано этим цветом и жирным. Разделы карточки тоже жирные и
+        // своего цвета, поэтому проверяется именно слово из комментария.
+        let mut app = card_with_comment("тут **важно** слово");
+        app.theme = theme;
+        let area = ratatui::layout::Rect::new(0, 0, 60, 26);
+        let mut terminal = Terminal::new(TestBackend::new(60, 26)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut hit = None;
+        for y in 0..26u16 {
+            let line: String = (0..60u16).map(|x| buffer[(x, y)].symbol()).collect();
+            if let Some(at) = line.find("важно") {
+                hit = Some((u16::try_from(at).unwrap_or(0), y));
+            }
+        }
+        let (x, y) = hit.expect("слова «важно» нет в кадре");
+        let cell = &buffer[(x, y)];
+        assert_eq!(cell.fg, theme.text, "слово не цветом основного текста");
+        assert!(cell.modifier.contains(Modifier::BOLD), "слово не жирное");
     }
 
     /// Фон карточки — фон ТЕМЫ, а полосы таблицы — от него же.
