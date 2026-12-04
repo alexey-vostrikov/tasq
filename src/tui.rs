@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod app;
 pub mod hits;
+pub mod markdown;
 pub mod model;
 pub mod theme;
 
@@ -1009,83 +1010,99 @@ fn wrapped_height(lines: &[Line<'_>], width: usize) -> usize {
 ///
 /// Подчёркивание тянется до правого края, а не по длине текста: обрывок под словом читается как
 /// случайность, а линия до края — как граница.
-fn comment_lines(comment: &app::Comment, width: u16, style: Style) -> Vec<Line<'static>> {
+///
+/// Разметка (`markdown`) — часть этого же прохода: комментарий читают в панели карточки, и таблица,
+/// заголовок и жирный обязаны быть видны так же, как в тексте, который человек набирал.
+fn comment_lines(
+    comment: &app::Comment,
+    width: u16,
+    style: Style,
+    highlight: Style,
+    zebra: &dyn Fn(usize) -> Color,
+    shift: &dyn Fn(usize) -> usize,
+    first_table: usize,
+) -> (Vec<Line<'static>>, Vec<markdown::TableSpan>) {
     let width = usize::from(width).max(1);
-    // Отступ только у первой строки: там он отделяет комментарий от рамки. Продолжения идут с
-    // нуля, как и было до подчёркивания — выравнивание под текстом добавляло столбец пустоты в
-    // узкой панели и читалось как второй, лишний отступ.
+    let blocks = markdown::parse(&comment.text, style, highlight);
+    // Автор встаёт в начало первой строки, если она текстовая: «  hermes: смотри таблицу» читается
+    // как реплика. Перед таблицей и заголовком он идёт отдельной строкой — иначе сетка начинается
+    // с чужого имени и первая строка таблицы сдвинута на его длину.
     let head = format!("  {}: ", comment.author);
-
-    let mut rows: Vec<String> = Vec::new();
-    let mut current = head;
-    let mut placed = false;
-    for word in comment.text.split_whitespace() {
-        let mut rest = word;
-        loop {
-            let used = current.chars().count();
-            let need = if placed {
-                1 + rest.chars().count()
-            } else {
-                rest.chars().count()
-            };
-            if used + need <= width {
-                if placed {
-                    current.push(' ');
-                }
-                current.push_str(rest);
-                placed = true;
-                break;
-            }
-            if placed {
-                // Слово не влезло в заполненную строку: закрываем её и пробуем на новой.
-                rows.push(std::mem::take(&mut current));
-                current = String::new();
-                placed = false;
-                continue;
-            }
-            // Строка пуста, а слово всё равно шире: режем по ширине. Иначе длинный адрес или
-            // слово без пробелов уехало бы за рамку и легло поверх соседней панели.
-            let room = width.saturating_sub(used);
-            if room == 0 {
-                rows.push(std::mem::take(&mut current));
-                current = String::new();
-                continue;
-            }
-            let cut = rest
-                .char_indices()
-                .nth(room)
-                .map(|(index, _)| index)
-                .unwrap_or(rest.len());
-            let (head_part, tail) = rest.split_at(cut);
-            current.push_str(head_part);
-            rows.push(std::mem::take(&mut current));
-            current = String::new();
-            rest = tail;
+    let compact = matches!(blocks.first(), None | Some(markdown::Block::Paragraph(_)));
+    let budget = compact.then(|| width.saturating_sub(head.chars().count()).max(4));
+    let rendered = markdown::render(
+        &blocks,
+        &markdown::Look {
+            width,
+            base: style,
+            highlight,
+            first_budget: budget,
+            zebra,
+            shift,
+            first_table,
+        },
+    );
+    let mut rows = rendered.lines;
+    // Сдвиг таблицы меняет её строки, но не номер полосы: он считается внутри `render`.
+    let tables = rendered.tables;
+    if compact {
+        if rows.is_empty() {
+            rows.push(Line::from(""));
         }
+        let mut spans = vec![Span::styled(
+            head.clone(),
+            style.add_modifier(Modifier::BOLD),
+        )];
+        spans.extend(rows[0].spans.iter().cloned());
+        rows[0] = Line::from(spans);
+    } else {
+        rows.insert(
+            0,
+            Line::from(Span::styled(
+                format!("  {}:", comment.author),
+                style.add_modifier(Modifier::BOLD),
+            )),
+        );
     }
-    // Пустой текст и текст, кончившийся ровно по ширине: строка всё равно есть, иначе комментарий
-    // исчез бы молча, а «нет комментария» и «комментарий без слов» — разные вещи.
-    rows.push(current);
+
+    // Вставка строки автора сдвигает все номера на единицу — сведения о таблицах тоже.
+    let tables: Vec<markdown::TableSpan> = tables
+        .into_iter()
+        .map(|span| {
+            let shift = usize::from(!compact);
+            markdown::TableSpan {
+                rows: (span.rows.start + shift)..(span.rows.end + shift),
+                band: span.band.map(|index| index + shift),
+                width: span.width,
+            }
+        })
+        .collect();
 
     let last = rows.len().saturating_sub(1);
-    rows.into_iter()
+    let rows: Vec<Line<'static>> = rows
+        .into_iter()
         .enumerate()
-        .map(|(index, mut text)| {
+        .map(|(index, mut line)| {
             if index == last {
                 // Подчёркивание тянется до правого края: обрывок под словом читается как
                 // случайность, а линия до края — как граница между комментариями.
-                let len = text.chars().count();
+                let len: usize = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.chars().count())
+                    .sum();
                 if len < width {
-                    text.extend(std::iter::repeat_n(' ', width - len));
+                    line.spans.push(Span::styled(
+                        " ".repeat(width - len),
+                        line.spans.first().map_or(style, |span| span.style),
+                    ));
                 }
-            }
-            let mut line = Line::from(text).style(style);
-            if index == last {
                 line = line.style(style.add_modifier(Modifier::UNDERLINED));
             }
             line
         })
-        .collect()
+        .collect();
+    (rows, tables)
 }
 
 /// Строк в одном абзаце: слова укладываются жадно, как это делает виджет.
@@ -1303,45 +1320,77 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         },
     ];
 
+    // Текст переносится ЗАРАНЕЕ, а не виджетом: `Wrap` включён быть не может. Он переносил бы
+    // строки таблицы в комментарии, и горизонтальная прокрутка показывала бы то же самое, что и
+    // без неё. Раз строки готовит кадр, высота панели и предел прокрутки считаются по ним же.
+    let block = |text: &str, style: Style, indent: usize, out: &mut Vec<Line<'static>>| {
+        for paragraph in text.split('\n') {
+            if paragraph.trim().is_empty() {
+                continue;
+            }
+            let mut wrapped =
+                markdown::wrap_plain(paragraph, width.saturating_sub(indent).max(1), style);
+            if let Some(first) = wrapped.first_mut() {
+                let mut spans = vec![Span::raw(" ".repeat(indent))];
+                spans.append(&mut first.spans);
+                *first = Line::from(spans);
+            }
+            out.extend(wrapped);
+        }
+    };
+
     if !app.context.is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("контекст"));
         for entry in &app.context {
-            lines.push(Line::from(format!("  {entry}")).style(theme.text_style()));
+            block(entry, theme.text_style(), 2, &mut lines);
         }
     }
     if !app.detail.trim().is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("описание"));
-        for paragraph in app.detail.trim_end().split('\n') {
-            lines.push(Line::from(format!("  {paragraph}")).style(theme.text_style()));
-        }
+        block(app.detail.trim_end(), theme.text_style(), 2, &mut lines);
     }
     if !app.notes.is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("заметки"));
         for note in &app.notes {
-            lines.push(Line::from(format!("  {note}")).style(theme.dim_style()));
+            block(note, theme.dim_style(), 2, &mut lines);
         }
     }
+    let mut table_spans: Vec<markdown::TableSpan> = Vec::new();
     if !app.comments.is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("комментарии"));
         for comment in &app.comments {
             // Подчёркивание последней визуальной строки вместо разделителя: граница стоила бы
             // целой строки экрана, а атрибут ячейки места не занимает.
-            lines.extend(comment_lines(
+            let (rows, tables) = comment_lines(
                 comment,
                 area.width.saturating_sub(2),
                 theme.dim_style(),
-            ));
+                Style::default().fg(theme.header),
+                &|index| theme.zebra(index),
+                &|index| app.state.table_hscroll.get(index).copied().unwrap_or(0),
+                table_spans.len(),
+            );
+            // Номера строк таблиц склеиваются между комментариями: комментариев несколько, а
+            // таблица в карточке нумеруется сквозняком — по этому номеру она и едет.
+            let base = lines.len();
+            for mut span in tables {
+                span.rows = (span.rows.start + base)..(span.rows.end + base);
+                span.band = span.band.map(|index| index + base);
+                table_spans.push(span);
+            }
+            lines.extend(rows);
         }
     }
     lines.push(Line::from(""));
-    lines.push(
-        Line::from("m — комментарий, n — заметка, e — правка, Esc — назад")
-            .style(theme.dim_style()),
-    );
+    lines.extend(markdown::wrap_plain(
+        "m — комментарий, n — заметка, e — правка, Esc — назад",
+        width,
+        theme.dim_style(),
+    ));
 
     // Предел прокрутки — в строках после переноса: длинное описание переносится, и предел по
     // числу абзацев останавливал бы листание на середине абзаца.
@@ -1354,17 +1403,52 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         margin: 0,
     };
     hits.card = pane;
+    // Сколько знаков не влезло по ширине: это предел горизонтальной прокрутки. Считается по
+    // строкам, а не по самому широкому блоку: сумма переносов не важна, важно, насколько самая
+    // длинная строка вышла за панель.
+    let widest = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.chars().count())
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    let _ = widest;
     let offset = app.state.card_scroll.min(pane.max);
+    // Полосы под таблицами: только у тех, что шире панели, и только пока их строка в окне.
+    hits.tables_wide = table_spans
+        .iter()
+        .map(|span| span.width.saturating_sub(width))
+        .collect();
+    hits.table_rows = table_spans.iter().map(|span| span.rows.clone()).collect();
+    for (index, span) in table_spans.iter().enumerate() {
+        let Some(band) = span.band else {
+            continue;
+        };
+        if band < offset || band >= offset + rows {
+            continue;
+        }
+        let y = area.y + 1 + u16::try_from(band - offset).unwrap_or(0);
+        let track = ratatui::layout::Rect::new(area.x + 1, y, area.width.saturating_sub(2), 1);
+        hits.add(
+            track,
+            Hit::Scrollbar(hits::Bar {
+                pane: PaneId::Table(index),
+                track,
+                max: span.width.saturating_sub(width),
+            }),
+        );
+    }
     frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(ratatui::widgets::Wrap { trim: false })
-            .scroll((offset_of(offset), 0))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(theme.focus_style())
-                    .title(CARD_TITLE),
-            ),
+        Paragraph::new(lines).scroll((offset_of(offset), 0)).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.focus_style())
+                .title(CARD_TITLE),
+        ),
         area,
     );
     // Стрелка — то же, что `Esc`: уводит с карточки на доску. Отдельное попадание, а не вся
@@ -2052,7 +2136,15 @@ mod tests {
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
         };
-        let lines = comment_lines(&comment, 30, Style::default());
+        let (lines, _) = comment_lines(
+            &comment,
+            30,
+            Style::default(),
+            Style::default(),
+            &|_| Color::Reset,
+            &|_| 0,
+            0,
+        );
         assert!(
             lines.len() > 1,
             "комментарий не перенёсся: {} строк",
@@ -2077,11 +2169,151 @@ mod tests {
             author: "hermes".to_string(),
             text: String::new(),
         };
-        let lines = comment_lines(&comment, 30, Style::default());
+        let (lines, _) = comment_lines(
+            &comment,
+            30,
+            Style::default(),
+            Style::default(),
+            &|_| Color::Reset,
+            &|_| 0,
+            0,
+        );
         assert_eq!(lines.len(), 1);
         assert!(
             lines[0].style.add_modifier.contains(Modifier::UNDERLINED),
             "единственная строка пустого комментария не подчёркнута"
+        );
+    }
+
+    /// Карточка с одним узлом и одним комментарием: общая заготовка сторожей разметки.
+    fn card_with_comment(text: &str) -> app::App {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "узел".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 1,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        app.state.mode = model::Mode::Node;
+        app.comments = vec![app::Comment {
+            author: "hermes".to_string(),
+            text: text.to_string(),
+        }];
+        app
+    }
+
+    /// Текст карточки, как он лёг в буфер: разметка проверяется на экране, а не в данных.
+    fn card_text(app: &app::App, width: u16, height: u16) -> String {
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, app, area);
+            })
+            .expect("draw");
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    /// Таблица в комментарии видна сеткой: перекрёсток в черте, столбцы на месте, палок нет.
+    #[test]
+    fn a_comment_table_is_drawn_as_a_grid_in_the_card() {
+        let app = card_with_comment(
+            "| статус | смысл |\n|---|---|\n| done | готово |\n| todo | в работе |",
+        );
+        let text = card_text(&app, 60, 30);
+        assert!(
+            text.contains("статус") && text.contains("смысл") && text.contains("готово"),
+            "ячейки потеряны: {text}"
+        );
+        assert!(
+            !text.contains("|---"),
+            "разделительная строка попала в текст: {text}"
+        );
+        assert!(
+            !text.contains("| статус"),
+            "таблица осталась палками: {text}"
+        );
+        // Символьную черту внутри таблицы проверяет сторож разметки: в кадре есть рамка
+        // карточки, и она тоже из `─`, так что здесь такая проверка ловила бы её.
+        // Шапка подчёркнута, тело таблицы идёт сразу за ней: линия между строками — атрибут, а не
+        // отдельная строка символов. Проверяется буфером: о начертании текст ничего не говорит.
+        let area = ratatui::layout::Rect::new(0, 0, 60, 30);
+        let mut terminal = Terminal::new(TestBackend::new(60, 30)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut header_row = None;
+        for y in 0..30u16 {
+            let line: String = (0..60u16).map(|x| buffer[(x, y)].symbol()).collect();
+            if line.contains("статус") && line.contains("смысл") {
+                header_row = Some(y);
+            }
+        }
+        let row = header_row.expect("шапки таблицы нет");
+        let underlined = (1..59u16)
+            .filter(|x| buffer[(*x, row)].modifier.contains(Modifier::UNDERLINED))
+            .count();
+        assert!(
+            underlined > 10,
+            "шапка таблицы не подчёркнута: {underlined} ячеек"
+        );
+        let next: String = (0..60u16).map(|x| buffer[(x, row + 1)].symbol()).collect();
+        assert!(
+            next.contains("done"),
+            "строка тела не сразу под шапкой: {next:?}"
+        );
+    }
+
+    /// Жирный и заголовок теряют звёздочки и решётки прямо на экране.
+    #[test]
+    fn comment_marks_do_not_reach_the_screen() {
+        let app = card_with_comment("## итог\nтут **важно** слово");
+        let text = card_text(&app, 60, 30);
+        assert!(text.contains("итог"), "заголовок потерян: {text}");
+        assert!(text.contains("важно"), "жирное слово потеряно: {text}");
+        assert!(!text.contains('*'), "звёздочки остались на экране: {text}");
+        assert!(!text.contains("## "), "решётки остались на экране: {text}");
+    }
+
+    /// Комментарий, начинающийся с таблицы: автор идёт своей строкой, сетка — со своей.
+    ///
+    /// Иначе первая строка таблицы начинается с чужого имени и сдвинута на его длину — шапка
+    /// перестаёт стоять над своими столбцами.
+    #[test]
+    fn a_comment_starting_with_a_table_puts_the_author_on_its_own_line() {
+        let app = card_with_comment("| a | b |\n|---|---|\n| 1 | 2 |");
+        let text = card_text(&app, 60, 30);
+        assert!(
+            text.contains("  hermes:"),
+            "автор не отделён от таблицы: {text}"
+        );
+        assert!(
+            !text.contains("hermes: a"),
+            "шапка таблицы стоит в строке автора: {text}"
         );
     }
 

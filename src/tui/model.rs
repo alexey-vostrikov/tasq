@@ -170,6 +170,13 @@ pub enum Intent {
     ScrollPageDown,
     ScrollPageUp,
     ScrollTop,
+    /// Горизонтальная прокрутка карточки: таблица в комментарии бывает шире панели.
+    ///
+    /// Не подгонять таблицу под ширину — её сжимали бы переносами внутри ячеек, и строка таблицы
+    /// переставала бы быть строкой. Шаг — несколько знаков, а не один: слово в таблице занимает
+    /// шесть-десять, и по знаку за нажатие клавишу пришлось бы жать десятки раз.
+    ScrollLeft,
+    ScrollRight,
     /// Запустить поиск по введённому запросу.
     SearchRun,
     /// Открыть найденный узел.
@@ -279,6 +286,10 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 K::PageDown => Some(I::ScrollPageDown),
                 K::PageUp => Some(I::ScrollPageUp),
                 K::Home => Some(I::ScrollTop),
+                // Вбок двигается сама карточка: в панели таблица может быть шире окна. На доске
+                // эти же стрелки переключают колонки, но там карточка не открыта.
+                K::Left => Some(I::ScrollLeft),
+                K::Right => Some(I::ScrollRight),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -400,6 +411,11 @@ pub struct State {
     /// с движением курсора, и пролистанное в одной не должно уводить другую.
     pub card_scroll: usize,
     pub detail_scroll: usize,
+    /// Сдвиг КАЖДОЙ таблицы карточки вбок, по порядку таблиц.
+    ///
+    /// Отдельно от `card_scroll`: вбок едет только таблица, а текст вокруг стоит. Вектор, а не
+    /// одно число — в карточке бывает несколько таблиц, и каждая едет своим ходом.
+    pub table_hscroll: Vec<usize>,
     /// Смещение окна списка: сколько строк прокручено сверху.
     ///
     /// Хранится, а не выводится из курсора. Пока окно вычислялось как `курсор − запас`, курсор
@@ -636,9 +652,15 @@ impl State {
             I::ToggleBranch => O::Act(I::ToggleBranch),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
-            I::ScrollDown | I::ScrollUp | I::ScrollPageDown | I::ScrollPageUp | I::ScrollTop => {
-                O::Ignored
-            }
+            // Прокрутку двигает приложение: предел и шаг знает кадр, а модель состояния кадра не
+            // видит. Здесь она только названа, чтобы у каждой ветки был ответ.
+            I::ScrollDown
+            | I::ScrollUp
+            | I::ScrollPageDown
+            | I::ScrollPageUp
+            | I::ScrollTop
+            | I::ScrollLeft
+            | I::ScrollRight => O::Ignored,
             I::ToggleView => {
                 self.view = match self.view {
                     View::List => View::Kanban,
@@ -796,9 +818,19 @@ mod tests {
             assert_eq!(intent(Mode::Board, key), Some(expected), "на доске {key:?}");
             // В карточке отличается только движение: там листают текст, а не выбор. Всё остальное
             // обязано совпадать с доской — иначе клавиша работает в одном виде и молчит в другом.
+            // Стрелки влево-вправо в карточке листают её вбок (таблица шире панели), а на доске
+            // переключают колонки: это тоже «движение», но по другой оси.
             let moved = matches!(
                 key,
-                K::Char('j') | K::Char('k') | K::Down | K::Up | K::PageDown | K::PageUp | K::Home
+                K::Char('j')
+                    | K::Char('k')
+                    | K::Down
+                    | K::Up
+                    | K::PageDown
+                    | K::PageUp
+                    | K::Home
+                    | K::Left
+                    | K::Right
             );
             if moved {
                 assert!(
@@ -810,6 +842,8 @@ mod tests {
                                 | I::ScrollPageDown
                                 | I::ScrollPageUp
                                 | I::ScrollTop
+                                | I::ScrollLeft
+                                | I::ScrollRight
                         )
                     ),
                     "в карточке узла {key:?} должно листать текст, а не двигать выбор"

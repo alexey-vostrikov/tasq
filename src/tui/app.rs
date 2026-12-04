@@ -387,6 +387,7 @@ impl App {
         if self.shown != reference {
             self.state.card_scroll = 0;
             self.state.detail_scroll = 0;
+            self.state.table_hscroll.clear();
             self.shown = reference.clone();
         }
         let Some(reference) = reference else {
@@ -676,6 +677,14 @@ impl App {
                         // Прокрутка панели обрабатывается здесь, а не в модели: предел и шаг знает
                         // кадр (ширина панели, перенос строк, высота окна), а модель состояния
                         // кадра не видит и знать не должна.
+                        if matches!(intent, Intent::ScrollLeft | Intent::ScrollRight) {
+                            // Вбок двигается только карточка: у остальных панелей строки
+                            // укладываются по ширине окна, и уезжать вбок там нечему.
+                            if self.state.mode != model::Mode::Node {
+                                return Outcome::Ignored;
+                            }
+                            return self.scroll_side(intent);
+                        }
                         if matches!(
                             intent,
                             Intent::ScrollDown
@@ -715,6 +724,15 @@ impl App {
     /// остаться больше него, и панель показала бы пустоту вместо текста.
     pub fn clamp_panels(&mut self) {
         self.state.card_scroll = self.state.card_scroll.min(self.hits.card.max);
+        // Вбок — тот же зажим: панель могла стать шире, и за краем таблицы уже ничего нет.
+        for (index, wide) in self.hits.tables_wide.iter().enumerate() {
+            if let Some(slot) = self.state.table_hscroll.get_mut(index) {
+                *slot = (*slot).min(*wide);
+            }
+        }
+        self.state
+            .table_hscroll
+            .truncate(self.hits.tables_wide.len());
         self.state.detail_scroll = self.state.detail_scroll.min(self.hits.detail.max);
         // Список и колонки тоже зажимаются пределом, но НЕ подтягиваются к курсору: после
         // перечитывания доска могла стать короче, и окно обязано остаться в её границах. Раньше
@@ -759,6 +777,47 @@ impl App {
             self.state.column_scroll[self.state.column] =
                 keep_visible(self.state.row, current, pane);
         }
+    }
+
+    /// Прокрутка таблицы вбок: едет только она, текст вокруг стоит.
+    ///
+    /// Номер таблицы — первая, чьи строки видны в окне карточки. Если видно несколько, едет
+    /// верхняя: сдвигать невидимое странно, а «выбери таблицу» — ещё одна команда, которой никто не
+    /// просил.
+    fn scroll_side(&mut self, intent: Intent) -> Outcome {
+        const STEP: usize = 4;
+        let index = match self.visible_table() {
+            Some(index) => index,
+            None => return Outcome::Ignored,
+        };
+        let limit = self.hits.tables_wide.get(index).copied().unwrap_or(0);
+        if limit == 0 {
+            return Outcome::Ignored;
+        }
+        let now = self.state.table_hscroll.get(index).copied().unwrap_or(0);
+        let next = match intent {
+            Intent::ScrollRight => (now + STEP).min(limit),
+            _ => now.saturating_sub(STEP),
+        };
+        if next == now {
+            return Outcome::Ignored;
+        }
+        if self.state.table_hscroll.len() <= index {
+            self.state.table_hscroll.resize(index + 1, 0);
+        }
+        self.state.table_hscroll[index] = next;
+        Outcome::Redraw
+    }
+
+    /// Номер первой таблицы, чьи строки видны в окне карточки.
+    fn visible_table(&self) -> Option<usize> {
+        let top = self.state.card_scroll;
+        let bottom = top + self.hits.card.rows.max(1);
+        // Сведения о строках таблиц живут в попаданиях: кадр записывает их туда же, где полосы.
+        self.hits
+            .table_rows
+            .iter()
+            .position(|span| span.end > top && span.start < bottom)
     }
 
     /// Прокрутка панели: `task` — текст задачи под канбаном, иначе сведения об узле справа.
@@ -806,6 +865,20 @@ impl App {
     /// не должны расходиться в том, что считается пределом.
     fn scroll_to(&mut self, pane: super::hits::PaneId, offset: usize) -> Outcome {
         use super::hits::PaneId;
+        // Таблица едет вбок, а не вниз: у неё свой предел и своё место, и общий путь с
+        // вертикальными панелями ей не годится — там смещение строк, здесь знаков.
+        if let PaneId::Table(index) = pane {
+            let limit = self.hits.tables_wide.get(index).copied().unwrap_or(0);
+            let next = offset.min(limit);
+            if self.state.table_hscroll.len() <= index {
+                self.state.table_hscroll.resize(index + 1, 0);
+            }
+            if self.state.table_hscroll[index] == next {
+                return Outcome::Ignored;
+            }
+            self.state.table_hscroll[index] = next;
+            return Outcome::Redraw;
+        }
         let (limit, slot) = match pane {
             PaneId::List => (self.hits.list.max, &mut self.state.list_scroll),
             PaneId::Column(index) => {
@@ -819,6 +892,8 @@ impl App {
             }
             PaneId::Card => (self.hits.card.max, &mut self.state.card_scroll),
             PaneId::Detail => (self.hits.detail.max, &mut self.state.detail_scroll),
+            // Выше ветка вышла раньше: сюда таблица не доходит.
+            PaneId::Table(_) => (0, &mut self.state.card_scroll),
         };
         let next = offset.min(limit);
         if next == *slot {
@@ -931,7 +1006,13 @@ impl App {
             // Перетаскивание полосы: тянем то, за что взялись, и по тем пределам, что были в
             // момент зажатия. Пересчёт по новому кадру уводил бы полосу из-под указателя.
             MouseEventKind::Drag(MouseButton::Left) => match self.drag {
-                Some(bar) => self.scroll_to(bar.pane, bar.offset_at(mouse.row)),
+                // У горизонтальной полосы смещение считается по столбцу, а не по строке.
+                Some(bar) => match bar.pane {
+                    super::hits::PaneId::Table(_) => {
+                        self.scroll_to(bar.pane, bar.offset_at_x(mouse.column))
+                    }
+                    _ => self.scroll_to(bar.pane, bar.offset_at(mouse.row)),
+                },
                 None => Outcome::Ignored,
             },
             // Отпускание кончает перетаскивание. Отдельной реакции на него нет: полоса уже стоит
@@ -992,7 +1073,12 @@ impl App {
                     // человек не отпустил кнопку, следующие движения будут тянуть её.
                     Some(super::hits::Hit::Scrollbar(bar)) => {
                         self.drag = Some(bar);
-                        self.scroll_to(bar.pane, bar.offset_at(mouse.row))
+                        match bar.pane {
+                            super::hits::PaneId::Table(_) => {
+                                self.scroll_to(bar.pane, bar.offset_at_x(mouse.column))
+                            }
+                            _ => self.scroll_to(bar.pane, bar.offset_at(mouse.row)),
+                        }
                     }
                     // Колесо листает панель, но клик по ней означает «открыть узел» (см. выше);
                     // для правой панели клика нет: она показывает то же, что и карточка, и
@@ -1953,6 +2039,82 @@ mod tests {
             Some("DEMO-40"),
             "последняя строка не видна после перетаскивания до низа"
         );
+    }
+
+    /// Стрелки влево-вправо в карточке двигают ТАБЛИЦУ, а не окно и не колонки доски.
+    #[test]
+    fn the_side_arrows_move_the_wide_table() {
+        let (mut app, mut terminal) = drawn_wide_comment();
+        redraw(&mut app, &mut terminal);
+        assert!(
+            app.hits.tables_wide.iter().any(|wide| *wide > 0),
+            "таблица не шире окна — двигать нечего: {:?}",
+            app.hits.tables_wide
+        );
+
+        app.step(Event::Key(KeyEvent::new(
+            KeyCode::Right,
+            KeyModifiers::NONE,
+        )));
+        assert!(
+            app.state.table_hscroll.iter().any(|shift| *shift > 0),
+            "стрелка вправо не сдвинула таблицу: {:?}",
+            app.state.table_hscroll
+        );
+        assert_eq!(
+            app.state.card_scroll, 0,
+            "вбок поехало всё окно, а не таблица"
+        );
+
+        let moved = app.state.table_hscroll[0];
+        app.step(Event::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)));
+        assert_eq!(
+            app.state.table_hscroll[0],
+            moved.saturating_sub(4),
+            "стрелка влево не вернула таблицу"
+        );
+    }
+
+    /// Клик по полосе под таблицей ставит её на нужное место, а не прокручивает карточку.
+    #[test]
+    fn a_click_on_the_band_moves_the_table() {
+        let (mut app, mut terminal) = drawn_wide_comment();
+        redraw(&mut app, &mut terminal);
+        let (band_row, _) = (0..24u16)
+            .find_map(|row| match app.hits.find(40, row) {
+                Some(super::super::hits::Hit::Scrollbar(bar))
+                    if matches!(bar.pane, super::super::hits::PaneId::Table(_)) =>
+                {
+                    Some((row, bar))
+                }
+                _ => None,
+            })
+            .expect("полосы под таблицей нет в карте попаданий");
+
+        click(&mut app, 55, band_row);
+        assert!(
+            app.state.table_hscroll.first().copied().unwrap_or(0) > 0,
+            "клик по полосе не сдвинул таблицу"
+        );
+        assert_eq!(
+            app.state.card_scroll, 0,
+            "клик по полосе прокрутил карточку"
+        );
+    }
+
+    /// Карточка с комментарием, в котором таблица шире окна.
+    fn drawn_wide_comment() -> (App, ratatui::Terminal<ratatui::backend::TestBackend>) {
+        let mut board = long_board(&[1]);
+        board.project = "DEMO".to_string();
+        let mut app = App::new(board);
+        app.state.mode = model::Mode::Node;
+        app.comments = vec![Comment {
+            author: "hermes".to_string(),
+            text: "| ключ | инфраструктурная | ответственность |\n|---|---|---|\n| a | разработческая | эксплуатационная |".to_string(),
+        }];
+        let terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).expect("terminal");
+        (app, terminal)
     }
 
     /// Последний адрес, который видно в ОКНЕ заданной высоты.

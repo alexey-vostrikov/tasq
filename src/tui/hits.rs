@@ -41,6 +41,11 @@ pub enum PaneId {
     Column(usize),
     Card,
     Detail,
+    /// Горизонтальная полоса под таблицей в карточке.
+    ///
+    /// Отдельная панель, потому что прокручивается не карточка, а таблица: текст вокруг стоит на
+    /// месте, и сдвиг всего окна уносил бы с ним заголовок и соседние абзацы.
+    Table(usize),
 }
 
 /// Полоса прокрутки на экране и её пределы.
@@ -57,6 +62,19 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// То же для горизонтальной полосы: смещение по столбцу экрана.
+    pub fn offset_at_x(self, column: u16) -> usize {
+        if self.max == 0 || self.track.width == 0 {
+            return 0;
+        }
+        let last = usize::from(self.track.width).saturating_sub(1);
+        if last == 0 {
+            return 0;
+        }
+        let at = usize::from(column.saturating_sub(self.track.x)).min(last);
+        ((at * self.max + last / 2) / last).min(self.max)
+    }
+
     /// Смещение, которое означает эта строка экрана.
     ///
     /// Пропорция по всей полосе, с округлением к ближайшему: иначе середина полосы при нечётном
@@ -110,6 +128,13 @@ pub struct Hits {
     pub list: Pane,
     /// То же по колонкам канбана: у каждой свои размеры.
     pub columns: Vec<Pane>,
+    /// Строки таблиц карточки в общем списке строк: по ним решается, какая таблица видна.
+    pub table_rows: Vec<std::ops::Range<usize>>,
+    /// На сколько знаков КАЖДАЯ таблица карточки шире панели, по порядку таблиц.
+    ///
+    /// Считает кадр: ширину знает только он, и знает её после раскладки. Вектор, а не одно число,
+    /// потому что в карточке бывает несколько таблиц, и каждая едет своим ходом.
+    pub tables_wide: Vec<usize>,
 }
 
 impl Hits {
@@ -130,6 +155,11 @@ impl Hits {
     pub fn absorb(&mut self, other: Hits) {
         if other.card.rows > 0 {
             self.card = other.card;
+            // Строки и ширины таблиц переносятся вместе с измерениями карточки: когда карточка не
+            // нарисована (открыт список), пустой список означал бы «уже некуда», и прокрутка вбок
+            // обнулилась бы на первом же кадре доски.
+            self.table_rows = other.table_rows.clone();
+            self.tables_wide = other.tables_wide.clone();
         }
         if other.detail.rows > 0 {
             self.detail = other.detail;
