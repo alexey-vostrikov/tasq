@@ -1287,7 +1287,8 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
                     Block::default()
                         .borders(Borders::ALL)
                         .border_style(theme.border_style())
-                        .title(CARD_TITLE),
+                        .title(CARD_TITLE)
+                        .title_bottom(card_hint(area, theme)),
                 ),
             area,
         );
@@ -1385,12 +1386,9 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             lines.extend(rows);
         }
     }
-    lines.push(Line::from(""));
-    lines.extend(markdown::wrap_plain(
-        "m — комментарий, n — заметка, e — правка, Esc — назад",
-        width,
-        theme.dim_style(),
-    ));
+    // Подсказки здесь больше нет: она стоит в НИЖНЕЙ РАМКЕ карточки. Рамка — подпись панели, а не
+    // содержимое: в содержимом подсказка занимала строку, уезжала при прокрутке и исчезала с
+    // длинным текстом, а её место — то, что видно всегда.
 
     // Предел прокрутки — в строках после переноса: длинное описание переносится, и предел по
     // числу абзацев останавливал бы листание на середине абзаца.
@@ -1447,7 +1445,8 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
-                .title(CARD_TITLE),
+                .title(CARD_TITLE)
+                .title_bottom(card_hint(area, theme)),
         ),
         area,
     );
@@ -1459,6 +1458,24 @@ fn draw_card(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layo
         hits.add(rect, hit);
     }
     hits
+}
+
+/// Клавиши карточки — подписью в нижней границе рамки.
+///
+/// Обрезается по ширине панели: подпись длиннее рамки вылезла бы за неё и легла поверх соседней
+/// панели или за край экрана. Многоточие ставится, только если что-то действительно отрезали —
+/// «обрывок без знака» читается как опечатка.
+fn card_hint(area: ratatui::layout::Rect, theme: crate::tui::theme::Theme) -> Line<'static> {
+    const HINT: &str = " m — комментарий, n — заметка, e — правка, Esc — назад ";
+    let room = usize::from(area.width.saturating_sub(2)).max(1);
+    let text: String = if HINT.chars().count() <= room {
+        HINT.to_string()
+    } else {
+        let mut cut: String = HINT.chars().take(room.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    };
+    Line::from(text).style(theme.dim_style())
 }
 
 /// Доска списком: строка на узел.
@@ -2297,6 +2314,70 @@ mod tests {
         assert!(text.contains("важно"), "жирное слово потеряно: {text}");
         assert!(!text.contains('*'), "звёздочки остались на экране: {text}");
         assert!(!text.contains("## "), "решётки остались на экране: {text}");
+    }
+
+    /// Подсказка живёт В НИЖНЕЙ РАМКЕ, а не в последней строке содержимого.
+    ///
+    /// В содержимом она уезжала при прокрутке и исчезала за длинным текстом, хотя нужна всегда.
+    /// Проверяется буфером: подпись рамки — это ячейки на линии рамки, а не строка текста.
+    #[test]
+    fn the_hint_sits_on_the_bottom_border_not_in_the_content() {
+        let app = card_with_comment("короткий комментарий");
+        let area = ratatui::layout::Rect::new(0, 0, 60, 24);
+        let mut terminal = Terminal::new(TestBackend::new(60, 24)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+
+        // Нижняя линия рамки — последняя строка панели.
+        let border: String = (0..60u16).map(|x| buffer[(x, 23)].symbol()).collect();
+        assert!(
+            border.contains("m — комментарий"),
+            "подсказки нет в нижней рамке: {border:?}"
+        );
+
+        // И её нет в содержимом: иначе она стояла бы дважды.
+        let content: String = (1..23u16)
+            .map(|y| {
+                (0..60u16)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(
+            !content.contains("m — комментарий"),
+            "подсказка осталась строкой содержимого: {content:?}"
+        );
+    }
+
+    /// Узкая карточка: подпись обрезается, а не вылезает за рамку.
+    #[test]
+    fn a_narrow_card_truncates_the_hint() {
+        let app = card_with_comment("x");
+        let area = ratatui::layout::Rect::new(0, 0, 30, 20);
+        let mut terminal = Terminal::new(TestBackend::new(30, 20)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_card(frame, &app, area);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let border: String = (0..30u16).map(|x| buffer[(x, 19)].symbol()).collect();
+        assert!(
+            border.chars().count() == 30,
+            "подпись сломала рамку: {border:?}"
+        );
+        assert!(
+            border.contains('…'),
+            "обрезанная подпись без многоточия: {border:?}"
+        );
+        assert!(
+            border.starts_with('└') && border.ends_with('┘'),
+            "рамка не замкнута: {border:?}"
+        );
     }
 
     /// Комментарий, начинающийся с таблицы: автор идёт своей строкой, сетка — со своей.
