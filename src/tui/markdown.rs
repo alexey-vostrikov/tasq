@@ -665,21 +665,28 @@ fn table_row(
         None => style,
     };
     let style = paint(if header {
-        base.patch(highlight)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        base.patch(highlight).add_modifier(Modifier::BOLD)
     } else {
-        base.add_modifier(Modifier::UNDERLINED)
+        base
     });
+    // Подчёркивание — граница СТРОКИ таблицы, а не каждой её линии. Ячейка, перенесённая на две
+    // линии, рисовалась подчёркнутой на обеих, и черта под первым словом читалась как граница
+    // строк, хотя строка одна: так в карточке ZSTD-2.11 появлялась черта посреди шапки.
+    let up = |style: Style, last: bool| {
+        if last {
+            style.add_modifier(Modifier::UNDERLINED)
+        } else {
+            style
+        }
+    };
     let mut out = Vec::with_capacity(height);
     for line in 0..height {
+        let last = line + 1 == height;
         let mut spans: Vec<Span<'static>> = Vec::new();
         for (column, runs) in wrapped.iter().enumerate() {
             if column > 0 {
                 // Разделитель тоже подчёркнут: разрыв в линии читался бы как конец таблицы.
-                spans.push(Span::styled(
-                    SEPARATOR,
-                    paint(base.add_modifier(Modifier::UNDERLINED)),
-                ));
+                spans.push(Span::styled(SEPARATOR, paint(up(base, last))));
             }
             let cell = runs.get(line);
             let used = cell.map_or(0, |runs| {
@@ -689,20 +696,17 @@ fn table_row(
                 for run in runs {
                     spans.push(Span::styled(
                         run.text.clone(),
-                        if header {
-                            style
+                        paint(if header {
+                            up(style, last)
                         } else {
-                            paint(run.style.add_modifier(Modifier::UNDERLINED))
-                        },
+                            up(run.style, last)
+                        }),
                     ));
                 }
             }
             let pad = widths[column].saturating_sub(used);
             if pad > 0 {
-                spans.push(Span::styled(
-                    " ".repeat(pad),
-                    paint(base.add_modifier(Modifier::UNDERLINED)),
-                ));
+                spans.push(Span::styled(" ".repeat(pad), paint(up(base, last))));
             }
         }
         out.push(Line::from(spans));
@@ -929,6 +933,44 @@ mod tests {
                 text(line)
             );
         }
+    }
+
+    /// Внутри ячейки черты нет: подчёркивание — граница СТРОКИ таблицы, а не каждой её линии.
+    ///
+    /// Ячейка в две линии (`прежний порядок` в узкой панели) рисовалась подчёркнутой на обеих, и
+    /// линия под первым словом читалась как граница строк — хотя строка одна. В карточке
+    /// ZSTD-2.11 это выглядело как черта посреди шапки.
+    #[test]
+    fn a_wrapped_cell_is_not_split_by_a_rule() {
+        let source = "| прежний порядок | C |\n|---|---:|\n| 1 | 24510 |";
+        let blocks = parse(source, Style::default(), Style::default());
+        let lines = render(&blocks, &look(22, None, &no_zebra, &no_shift, 0)).lines;
+        assert!(
+            lines.len() >= 3,
+            "шапка не перенеслась, проба ничего не проверяет: {:?}",
+            lines.iter().map(text).collect::<Vec<_>>()
+        );
+
+        let underlined = |line: &Line<'_>| -> usize {
+            line.spans
+                .iter()
+                .filter(|span| !span.content.trim().is_empty())
+                .filter(|span| span.style.add_modifier.contains(Modifier::UNDERLINED))
+                .map(|span| span.content.chars().count())
+                .sum()
+        };
+        assert_eq!(
+            underlined(&lines[0]),
+            0,
+            "первая линия двухстрочной шапки подчёркнута — это черта внутри ячейки: {:?}",
+            text(&lines[0])
+        );
+        // А граница строки осталась: под последней линией шапки черта обязана быть.
+        assert!(
+            underlined(&lines[1]) > 0,
+            "пропала граница шапки: {:?}",
+            text(&lines[1])
+        );
     }
 
     /// Широкая таблица сжимается до панели: столбцы отдают место, ячейки переносятся.
