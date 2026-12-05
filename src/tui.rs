@@ -904,7 +904,11 @@ impl Status {
         theme: crate::tui::theme::Theme,
         with_counters: bool,
     ) -> Option<Line<'static>> {
+        // Пробелы по краям: подпись, приклеенная к углу рамки, читается как часть линии, а не
+        // как текст. По одному знаку с каждой стороны — этого хватает, чтобы отделить её от углов.
+        let edge = 1usize;
         let room = usize::from(width.saturating_sub(2));
+        let inner = room.saturating_sub(edge * 2);
         let message = self.message.as_ref().filter(|(text, _)| !text.is_empty());
         // Счётчики — про доску, и стоят там, где доска и есть: на «доске» и на «задаче». В форме,
         // поиске и карточке человек смотрит не на итоги, а на узел, и место там дороже.
@@ -913,43 +917,46 @@ impl Status {
         } else {
             ""
         };
-        match message {
-            None => {
-                if counters.is_empty() || room == 0 {
-                    return None;
-                }
-                let text: String = counters.chars().take(room).collect();
-                Some(Line::from(Span::styled(text, theme.dim_style())))
-            }
-            Some((text, style)) => {
-                let right: String = if text.chars().count() > room {
-                    let mut cut: String = text.chars().take(room.saturating_sub(1)).collect();
-                    cut.push('…');
-                    cut
-                } else {
-                    text.clone()
-                };
-                let right_len = right.chars().count();
-                let gap = 1usize;
-                let left_room = room.saturating_sub(right_len + gap);
-                let left: String = if counters.is_empty() || left_room < 8 {
-                    // Меньше восьми знаков от счётчиков — это «откры», и оно только мешает
-                    // сообщению. Пусть сообщение стоит одно.
-                    String::new()
-                } else {
-                    counters.chars().take(left_room).collect()
-                };
-                let pad = room
-                    .saturating_sub(left.chars().count())
-                    .saturating_sub(right_len);
-                let mut spans = vec![
-                    Span::styled(left, theme.dim_style()),
-                    Span::styled(" ".repeat(pad), theme.dim_style()),
-                ];
-                spans.push(Span::styled(right, *style));
-                Some(Line::from(spans))
-            }
+        // Справа — то, что случилось сейчас; если не случилось ничего и счётчики есть, то подсказка
+        // о справке. Без неё нижняя граница показывает только итог, и про клавишу `h` ниоткуда не
+        // узнать: справка есть, а входа в неё на экране нет.
+        let (text, style) = match message {
+            Some((text, style)) => (text.as_str(), *style),
+            None if !counters.is_empty() => ("h — help", theme.dim_style()),
+            None => return None,
+        };
+        if inner == 0 {
+            return None;
         }
+
+        let right: String = if text.chars().count() > inner {
+            let mut cut: String = text.chars().take(inner.saturating_sub(1)).collect();
+            cut.push('…');
+            cut
+        } else {
+            text.to_string()
+        };
+        let right_len = right.chars().count();
+        let gap = 1usize;
+        let left_room = inner.saturating_sub(right_len + gap);
+        let left: String = if counters.is_empty() || left_room < 8 {
+            // Меньше восьми знаков от счётчиков — это «откры», и оно только мешает сообщению.
+            // Пусть сообщение стоит одно.
+            String::new()
+        } else {
+            counters.chars().take(left_room).collect()
+        };
+        let pad = inner
+            .saturating_sub(left.chars().count())
+            .saturating_sub(right_len);
+        let spans = vec![
+            Span::styled(" ".repeat(edge), theme.dim_style()),
+            Span::styled(left, theme.dim_style()),
+            Span::styled(" ".repeat(pad), theme.dim_style()),
+            Span::styled(right, style),
+            Span::styled(" ".repeat(edge), theme.dim_style()),
+        ];
+        Some(Line::from(spans))
     }
 }
 
@@ -3976,6 +3983,34 @@ mod tests {
         assert!(
             at_message > at_counters,
             "сообщение не правее счётчиков: {row}"
+        );
+    }
+
+    /// Подпись на границе отделена от углов пробелами, и в ней видно, как открыть справку.
+    ///
+    /// Подпись, приклеенная к углу, читается как продолжение линии рамки, а не как текст. И без
+    /// подсказки `h — help` справка есть, но входа в неё на экране нет: человек видит только итоги.
+    #[test]
+    fn the_border_label_is_inset_and_names_the_help_key() {
+        let app = app::App::new(board_with_rows(3));
+        let frame = render_once_sized(&app, 120, false);
+        let row = frame
+            .lines()
+            .find(|line| line.contains("открыто"))
+            .unwrap_or_else(|| panic!("строки счётчиков нет:\n{frame}"));
+
+        assert!(
+            row.contains("h — help"),
+            "в нижней границе нет подсказки о справке: {row}"
+        );
+        // Подпись не начинается сразу за углом и не упирается в противоположный угол.
+        assert!(
+            row.contains(" открыто"),
+            "подпись приклеена к левому углу: {row}"
+        );
+        assert!(
+            !row.contains("help┘") && !row.contains("помощь┘"),
+            "подпись упирается в правый угол: {row}"
         );
     }
 
