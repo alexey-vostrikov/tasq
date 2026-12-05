@@ -140,6 +140,10 @@ pub enum Intent {
     ReleaseWork,
     /// Работа провалена: узел возвращается в `todo`, причина в чекпойнте.
     FailWork,
+    /// Узел уходит в архив или возвращается из него (`archive`, `archive --undo`).
+    ArchiveNode,
+    /// Узел удаляется мягко (`rm`): только до начала работы, история остаётся.
+    DeleteNode,
     /// Фокус на панель проектов и обратно.
     FocusNext,
     /// Другой вид доски: список или канбан.
@@ -290,6 +294,10 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // эти же стрелки переключают колонки, но там карточка не открыта.
                 K::Left => Some(I::ScrollLeft),
                 K::Right => Some(I::ScrollRight),
+                // Архив и удаление — действия карточки: на доске `A` переключает ПОКАЗ архива,
+                // и одно нажатие не должно значить двух разных вещей в зависимости от экрана.
+                K::Char('A') => Some(I::ArchiveNode),
+                K::Char('d') => Some(I::DeleteNode),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -602,6 +610,14 @@ impl State {
                 self.mode = Mode::Outcome;
                 O::Redraw
             }
+            I::ArchiveNode | I::DeleteNode => {
+                // Оба действия убирают узел с экрана (архив скрывает, удаление исключает), и оба
+                // необратимы одним нажатием, поэтому идут через подтверждение, а после — на доску.
+                self.back_to = Some(Mode::Board);
+                self.pending = Some(intent);
+                self.mode = Mode::Confirm;
+                O::Ask(intent)
+            }
             I::CompleteWork | I::ReleaseWork | I::FailWork => {
                 self.back_to = Some(Mode::Board);
                 self.pending = Some(intent);
@@ -885,6 +901,29 @@ mod tests {
                 assert_eq!(intent(mode, K::Down), Some(I::ResultDown), "{mode:?}");
                 assert_eq!(intent(mode, K::Up), Some(I::ResultUp), "{mode:?}");
             }
+        }
+    }
+
+    /// Архив и удаление — действия карточки; на доске те же клавиши значат другое.
+    #[test]
+    fn the_card_archives_and_deletes_while_the_board_only_filters() {
+        assert_eq!(intent(Mode::Node, K::Char('A')), Some(I::ArchiveNode));
+        assert_eq!(intent(Mode::Node, K::Char('d')), Some(I::DeleteNode));
+        // На доске `A` — показ архива, `d` свободна: одно нажатие не может значить двух вещей.
+        assert_eq!(intent(Mode::Board, K::Char('A')), Some(I::ToggleArchived));
+        assert_eq!(intent(Mode::Board, K::Char('d')), None);
+
+        // Оба действия спрашивают подтверждение: узел уходит с экрана, и это необратимо.
+        for wanted in [I::ArchiveNode, I::DeleteNode] {
+            let mut state = State::new(vec![1]);
+            state.mode = Mode::Node;
+            assert_eq!(state.apply(wanted), Outcome::Ask(wanted), "{wanted:?}");
+            assert_eq!(state.mode, Mode::Confirm, "{wanted:?} без вопроса");
+            assert_eq!(
+                state.pending,
+                Some(wanted),
+                "{wanted:?} потерян в подтверждении"
+            );
         }
     }
 

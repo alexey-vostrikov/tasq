@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 48. Доступно с экрана: 15 (31 %). Недоступно с причиной: 33.
+Операций в каталоге: 48. Доступно с экрана: 17 (35 %). Недоступно с причиной: 31.
 
 ## Операции
 
@@ -12,15 +12,15 @@
 | `comment_add` | `comment add` | full, core, agent | карточка: m |
 | `comment_delete` | `comment rm` | full | нет: с экрана комментарий только создаётся и правится; план TASQDEV-34.4 |
 | `comment_list` | `comment ls` | full, core, agent, read-only | карточка |
-| `node_archive` | `archive` | full, agent | нет: `A` только показывает архив, архивировать с экрана нечем; план TASQDEV-33.3 |
+| `node_archive` | `archive` | full, agent | карточка: A |
 | `node_batch_update` | `bulk set` | full, core | нет: пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3 |
 | `node_create` | `add` | full, core, agent | доска: a |
-| `node_delete` | `rm` | full, core | нет: удаление узла с экрана опасно без предпросмотра потомков; план TASQDEV-33.3 |
+| `node_delete` | `rm` | full, core | карточка: d |
 | `node_get` | `show` | full, core, agent, read-only, migration | доска: Enter |
 | `node_list` | `ls` | full, core, agent, read-only | доска |
 | `node_move` | `mv` | full, core | нет: экрана переноса нет; план TASQDEV-33.3 |
 | `node_reorder` | — | full | нет: порядок соседей с экрана не меняется; план TASQDEV-33.3 |
-| `node_restore` | `restore` | full | нет: восстановления удалённого нет; план TASQDEV-33.3 |
+| `node_restore` | `restore` | full | нет: удалённые узлы на доске не видны (нет показа удалённых); план TASQDEV-33.13 |
 | `node_update` | `set` | full, core, agent | доска: s, e |
 | `note_delete` | `note rm` | full | нет: заметки уходят целиком; TASQDEV-34.1 |
 | `note_list` | `note ls` | full, agent, read-only | нет: заметки уходят целиком; TASQDEV-34.1 |

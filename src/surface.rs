@@ -297,7 +297,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("archive"),
-        tui: None,
+        tui: Some("карточка: A"),
     },
     Operation {
         tool: "node_batch_update",
@@ -458,7 +458,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("rm"),
-        tui: None,
+        tui: Some("карточка: d"),
     },
     Operation {
         tool: "node_get",
@@ -2141,16 +2141,8 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
         "правки комментария с экрана нет; план TASQDEV-34.4",
     ),
     (
-        "node_archive",
-        "`A` только показывает архив, архивировать с экрана нечем; план TASQDEV-33.3",
-    ),
-    (
         "node_batch_update",
         "пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3",
-    ),
-    (
-        "node_delete",
-        "удаление узла с экрана опасно без предпросмотра потомков; план TASQDEV-33.3",
     ),
     ("node_move", "экрана переноса нет; план TASQDEV-33.3"),
     (
@@ -2159,7 +2151,7 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     ),
     (
         "node_restore",
-        "восстановления удалённого нет; план TASQDEV-33.3",
+        "удалённые узлы на доске не видны (нет показа удалённых); план TASQDEV-33.13",
     ),
     ("note_delete", "заметки уходят целиком; TASQDEV-34.1"),
     ("note_list", "заметки уходят целиком; TASQDEV-34.1"),

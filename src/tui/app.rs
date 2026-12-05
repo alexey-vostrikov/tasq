@@ -1522,6 +1522,23 @@ impl App {
                         "статус изменён"
                     })
             }
+            Intent::ArchiveNode => {
+                // Направление берётся у самого узла, а не у фильтра показа: `A` на доске решает,
+                // что ВИДНО, и не должно решать, что произойдёт с узлом.
+                crate::node::resolve(conn, project, &reference).and_then(|node| {
+                    let archived = node.archived_at.is_some();
+                    crate::node::archive(conn, project, &reference, archived).map(|_| {
+                        if archived {
+                            "узел возвращён из архива"
+                        } else {
+                            "узел в архиве"
+                        }
+                    })
+                })
+            }
+            Intent::DeleteNode => {
+                crate::node::delete(conn, project, &reference).map(|()| "узел удалён")
+            }
             Intent::NextTheme => {
                 self.next_theme();
                 Ok("")
@@ -2729,6 +2746,73 @@ mod tests {
         app.step(key(KeyCode::Esc));
         assert_eq!(app.pending(), None, "отмена оставила вопрос висеть");
         assert_ne!(app.state.mode, Mode::Confirm);
+    }
+
+    /// Карточка архивирует и удаляет тем же путём, что CLI: через библиотеку, с сообщением и
+    /// перечитыванием доски. Проверяется состояние БАЗЫ, а не возвращённый `Ok`.
+    #[test]
+    fn the_card_archives_and_deletes_through_the_library() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-card-archive-{nanos}"));
+        let outcome = crate::db::init(&dir, "ARC", "arc").expect("init");
+        let mut conn = crate::db::open(std::path::Path::new(&outcome.db_path)).expect("open");
+        let project = crate::project::first_project(&conn).expect("project");
+        for title in ["узел в архив", "узел в удаление"] {
+            crate::node::create(
+                &mut conn,
+                &project,
+                crate::node::NewNode {
+                    parent: None,
+                    title,
+                    kind: None,
+                    description: None,
+                    priority: None,
+                    due_date: None,
+                    estimated_hours: None,
+                    weight: None,
+                    source_ref: None,
+                    branch: None,
+                    tags: None,
+                },
+            )
+            .expect("node");
+        }
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-tui");
+
+        // `A` в карточке спрашивает подтверждение, а не архивирует сразу.
+        app.state.mode = Mode::Node;
+        assert_eq!(
+            app.step(key(KeyCode::Char('A'))),
+            Outcome::Ask(Intent::ArchiveNode)
+        );
+        assert_eq!(
+            app.perform(&mut conn, &project, Intent::ArchiveNode),
+            Outcome::Redraw
+        );
+        assert_eq!(app.message.as_deref(), Some("узел в архиве"));
+        let archived: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM nodes WHERE archived_at IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("архив");
+        assert_eq!(archived, 1, "архив не записан в базу");
+
+        // Удаление возможно только до начала работы, и отказ приходит словами библиотеки.
+        app.perform(&mut conn, &project, Intent::DeleteNode);
+        let deleted: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM nodes WHERE deleted_at IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("удаление");
+        assert_eq!(deleted, 1, "удаление не записано в базу");
     }
 
     /// Полный круг через экран: взять узел, увидеть аренду на доске, завершить работу и увидеть
