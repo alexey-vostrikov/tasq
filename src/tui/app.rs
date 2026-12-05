@@ -1589,6 +1589,13 @@ impl App {
             Intent::DeleteNode => {
                 crate::node::delete(conn, project, &reference).map(|()| "узел удалён")
             }
+            Intent::RenewLease => match self.tokens.get(&reference) {
+                Some(token) => crate::lease::renew(conn, project, token, actions::LEASE_SECONDS)
+                    .map(|_| "аренда продлена"),
+                // Токен живёт только у того, кто брал аренду: чужая аренда не продлевается, а
+                // тихое «продлено» без токена было бы ложью.
+                None => Err(crate::error::Error::NotYourAttempt),
+            },
             Intent::NextTheme => {
                 self.next_theme();
                 Ok("")
@@ -2879,6 +2886,64 @@ mod tests {
             .into_iter()
             .find(|node| node.title == title)
             .unwrap_or_else(|| panic!("узел «{title}» не создан"))
+    }
+
+    /// `R` в карточке продлевает свою аренду и отказывает на чужой: тихого «продлено» без токена
+    /// быть не должно, иначе человек уйдёт работать, а аренда истечёт.
+    #[test]
+    fn renewing_from_the_card_needs_our_own_lease() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-renew-{nanos}"));
+        let outcome = crate::db::init(&dir, "REN", "ren").expect("init");
+        let mut conn = crate::db::open(std::path::Path::new(&outcome.db_path)).expect("open");
+        let project = crate::project::first_project(&conn).expect("project");
+        crate::node::create(
+            &mut conn,
+            &project,
+            crate::node::NewNode {
+                parent: None,
+                title: "узел",
+                kind: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                estimated_hours: None,
+                weight: None,
+                source_ref: None,
+                branch: None,
+                tags: None,
+            },
+        )
+        .expect("node");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-tui");
+        assert!(app.selected().is_some(), "фикстура пуста");
+
+        // Без аренды продлевать нечего.
+        app.perform(&mut conn, &project, Intent::RenewLease);
+        assert!(
+            app.message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("NOT_YOUR_ATTEMPT"),
+            "отказ не назван: {:?}",
+            app.message
+        );
+
+        // Своя аренда — продлевается, и срок сдвигается вперёд.
+        app.perform(&mut conn, &project, Intent::Claim);
+        let before: String = conn
+            .query_row("SELECT expires_at FROM attempts", [], |row| row.get(0))
+            .expect("срок");
+        app.perform(&mut conn, &project, Intent::RenewLease);
+        assert_eq!(app.message.as_deref(), Some("аренда продлена"));
+        let after: String = conn
+            .query_row("SELECT expires_at FROM attempts", [], |row| row.get(0))
+            .expect("срок");
+        assert!(after > before, "срок не сдвинулся: {before} -> {after}");
     }
 
     /// Вставка по Insert создаёт задачу под тем, на чём стоит курсор: на эпике — в него, на

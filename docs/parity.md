@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 48. Доступно с экрана: 17 (35 %). Недоступно с причиной: 31.
+Операций в каталоге: 48. Доступно с экрана: 18 (38 %). Недоступно с причиной: 30.
 
 ## Операции
 
@@ -45,7 +45,7 @@
 | `tasq_link` | `dep add` | full, core, agent | нет: рёбер с экрана не создаёт; план TASQDEV-33.4 |
 | `tasq_next` | `next` | full, core, agent, read-only | нет: экрана «что брать» нет; план TASQDEV-33.6 |
 | `tasq_release` | `release` | full, core, agent | доска: r |
-| `tasq_renew` | `renew` | full, core, agent | нет: аренду с экрана не продлить; план TASQDEV-33.5 |
+| `tasq_renew` | `renew` | full, core, agent | карточка: R |
 | `tasq_reserve` | `reserve` | full | нет: резервов с экрана нет; план TASQDEV-33.5 |
 | `tasq_risk` | `risk` | full, core, read-only | нет: риска на экране нет; план TASQDEV-33.6 и TASQDEV-35.4 |
 | `tasq_search` | `find` | full, agent, read-only | доска: / |

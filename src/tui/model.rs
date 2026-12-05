@@ -144,6 +144,8 @@ pub enum Intent {
     FailWork,
     /// Вставить задачу под узлом (на доске) или комментарий (в карточке).
     Insert,
+    /// Продлить аренду узла (`renew`): экран берёт себе десять минут, работа идёт дольше.
+    RenewLease,
     /// Узел уходит в архив или возвращается из него (`archive`, `archive --undo`).
     ArchiveNode,
     /// Узел удаляется мягко (`rm`): только до начала работы, история остаётся.
@@ -302,6 +304,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // и одно нажатие не должно значить двух разных вещей в зависимости от экрана.
                 K::Char('A') => Some(I::ArchiveNode),
                 K::Char('d') => Some(I::DeleteNode),
+                // Продление аренды: сроки экрана короткие (десять минут), а `make all` в контейнере
+                // идёт восемь — без этой клавиши аренда истекает посреди проверки.
+                K::Char('R') => Some(I::RenewLease),
                 // Insert в карточке — новый комментарий: клавиша одна и та же на обоих экранах,
                 // разница только в том, что вставляется.
                 K::Insert => Some(I::AddComment),
@@ -715,9 +720,13 @@ impl State {
                 O::Act(intent)
             }
             I::Confirm | I::ApplyStatus => O::Ignored,
-            I::Claim | I::Create | I::Insert | I::Edit | I::AddNote | I::AddComment => {
-                O::Act(intent)
-            }
+            I::Claim
+            | I::Create
+            | I::Insert
+            | I::Edit
+            | I::AddNote
+            | I::AddComment
+            | I::RenewLease => O::Act(intent),
         }
     }
 

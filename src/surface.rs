@@ -1691,7 +1691,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("renew"),
-        tui: None,
+        tui: Some("карточка: R"),
     },
     Operation {
         tool: "tasq_reserve",
@@ -2189,10 +2189,6 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     ("tasq_init", "создание базы и проекта; CLI по замыслу"),
     ("tasq_link", "рёбер с экрана не создаёт; план TASQDEV-33.4"),
     ("tasq_next", "экрана «что брать» нет; план TASQDEV-33.6"),
-    (
-        "tasq_renew",
-        "аренду с экрана не продлить; план TASQDEV-33.5",
-    ),
     ("tasq_reserve", "резервов с экрана нет; план TASQDEV-33.5"),
     (
         "tasq_risk",
