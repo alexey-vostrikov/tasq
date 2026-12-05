@@ -95,6 +95,11 @@ pub struct App {
     pub context: Vec<String>,
     pub notes: Vec<String>,
     pub comments: Vec<Comment>,
+    /// Родитель для формы создания: `None` — корневой эпик (`a`), `Some` — вставка рядом (`Insert`).
+    ///
+    /// Живёт в `App`, а не в модели: модель не знает адресов, а форма показывает родителя в
+    /// заголовке, чтобы человек видел, куда вставляет.
+    pub form_parent: Option<String>,
     /// Вид узла по адресу: от него зависит, какие статусы матрица разрешает (эпик не бывает
     /// `todo`, задача не бывает `planned`). Читается вместе с доской одним запросом.
     pub kinds: HashMap<String, crate::status::Kind>,
@@ -163,6 +168,7 @@ impl App {
             context: Vec::new(),
             notes: Vec::new(),
             comments: Vec::new(),
+            form_parent: None,
             kinds: HashMap::new(),
             tokens: HashMap::new(),
             board_filter: overview::BoardFilter::default(),
@@ -444,6 +450,43 @@ impl App {
         self.state.field = 0;
         self.state.editing = None;
         self.state.mode = Mode::Form;
+    }
+
+    /// Открывает форму вставки узла рядом с выбранным.
+    ///
+    /// Родитель берётся у самого узла под курсором: на эпике вставляется задача в него, на задаче —
+    /// сосед (в того же родителя). До этого форма создания всегда отдавала `parent: None`, то есть
+    /// с экрана заводился только корневой эпик и ни одной задачи.
+    ///
+    /// Позиция в списке соседей не переставляется: новый узел встаёт последним. Порядок — отдельная
+    /// операция (`node::reorder`), и делать её побочным эффектом создания значило бы менять то,
+    /// чего человек не просил.
+    pub fn open_insert(
+        &mut self,
+        conn: &rusqlite::Connection,
+        project: &crate::project::Project,
+    ) -> crate::Result<()> {
+        let reference = self
+            .selected()
+            .map(|row| row.dot_id.clone())
+            .ok_or_else(|| crate::error::Error::InvalidValue {
+                field: "родитель".to_string(),
+                value: "под курсором нет узла".to_string(),
+            })?;
+        let node = crate::node::resolve(conn, project, &reference)?;
+        // Родитель — сам узел для эпика, иначе его родитель: вставляем «в» контейнер и «рядом» с
+        // работой, как это делает человек в дереве.
+        let parent = match node.kind() {
+            crate::status::Kind::Epic => Some(node.dot_id.clone()),
+            _ => node
+                .path
+                .rsplit_once('.')
+                .map(|(prefix, _)| project.dot_id(prefix))
+                .or_else(|| Some(node.dot_id.clone())),
+        };
+        self.open_create();
+        self.form_parent = parent;
+        Ok(())
     }
 
     /// Открывает форму правки выбранного узла: значения берутся из базы, а не из доски.
@@ -1175,7 +1218,7 @@ impl App {
                         // Меток из формы нет: экран создаёт узел тем, что человек ввёл в поля,
                         // а метка — не поле формы, а способ отбора. Ставить их будет `set`
                         // после создания, когда появится строка в форме.
-                        parent: None,
+                        parent: self.form_parent.as_deref(),
                         title: &title,
                         kind: None,
                         description,
@@ -1190,6 +1233,7 @@ impl App {
                 )?;
                 self.state.mode = Mode::Board;
                 self.state.fields.clear();
+                self.form_parent = None;
                 Ok("узел создан")
             }
             Some(reference) => {
@@ -1396,6 +1440,12 @@ impl App {
         match intent {
             Intent::Create => {
                 self.open_create();
+                return Outcome::Redraw;
+            }
+            Intent::Insert => {
+                if let Err(err) = self.open_insert(&*conn, project) {
+                    self.fail(describe(&err));
+                }
                 return Outcome::Redraw;
             }
             Intent::Edit => {
@@ -1617,6 +1667,9 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
         KeyCode::PageUp => Some(Key::PageUp),
         KeyCode::PageDown => Some(Key::PageDown),
         KeyCode::Home => Some(Key::Home),
+        // Insert — отдельная клавиша, а не буква: она не набирается в тексте и потому годится
+        // для вставки и на доске, и в карточке.
+        KeyCode::Insert => Some(Key::Insert),
         _ => None,
     }
 }
@@ -2813,6 +2866,108 @@ mod tests {
             )
             .expect("удаление");
         assert_eq!(deleted, 1, "удаление не записано в базу");
+    }
+
+    /// Узел по названию: адрес в тесте не угадывается, а берётся там, где его выдал трекер.
+    fn by_title(
+        conn: &rusqlite::Connection,
+        project: &crate::project::Project,
+        title: &str,
+    ) -> crate::node::Node {
+        crate::node::list(conn, project, &crate::node::Filter::default())
+            .expect("список")
+            .into_iter()
+            .find(|node| node.title == title)
+            .unwrap_or_else(|| panic!("узел «{title}» не создан"))
+    }
+
+    /// Вставка по Insert создаёт задачу под тем, на чём стоит курсор: на эпике — в него, на
+    /// задаче — соседом. До этого форма всегда отдавала `parent: None`, и с экрана нельзя было
+    /// завести ни одной задачи, только корневой эпик.
+    #[test]
+    fn insert_puts_the_new_node_where_the_cursor_is() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-insert-{nanos}"));
+        let outcome = crate::db::init(&dir, "INS", "ins").expect("init");
+        let mut conn = crate::db::open(std::path::Path::new(&outcome.db_path)).expect("open");
+        let project = crate::project::first_project(&conn).expect("project");
+        let epic = crate::node::create(
+            &mut conn,
+            &project,
+            crate::node::NewNode {
+                parent: None,
+                title: "эпик",
+                kind: Some(crate::status::Kind::Epic),
+                description: None,
+                priority: None,
+                due_date: None,
+                estimated_hours: None,
+                weight: None,
+                source_ref: None,
+                branch: None,
+                tags: None,
+            },
+        )
+        .expect("эпик");
+        let task = crate::node::create(
+            &mut conn,
+            &project,
+            crate::node::NewNode {
+                parent: Some(epic.dot_id.as_str()),
+                title: "задача",
+                kind: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                estimated_hours: None,
+                weight: None,
+                source_ref: None,
+                branch: None,
+                tags: None,
+            },
+        )
+        .expect("задача");
+
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-tui");
+
+        // Курсор на эпике — новый узел станет задачей в нём.
+        app.select_by_id(&epic.dot_id);
+        app.open_insert(&conn, &project).expect("форма");
+        assert_eq!(app.form_parent.as_deref(), Some(epic.dot_id.as_str()));
+        app.state.fields[0].value = "первая задача".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        let child = by_title(&conn, &project, "первая задача");
+        assert!(
+            child.path.starts_with(&format!("{}.", epic.path)),
+            "задача легла не в эпик: {} против {}",
+            child.path,
+            epic.path
+        );
+
+        // Курсор на задаче — новый узел станет её соседом, а не потомком.
+        app.select_by_id(&task.dot_id);
+        app.open_insert(&conn, &project).expect("форма");
+        assert_eq!(app.form_parent.as_deref(), Some(epic.dot_id.as_str()));
+        app.state.fields[0].value = "соседняя задача".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        let sibling = by_title(&conn, &project, "соседняя задача");
+        // Сосед — значит тот же РОДИТЕЛЬ, а не тот же адрес: нумерация выдаёт следующий номер.
+        let parent_of = |path: &str| path.rsplit_once('.').map(|(head, _)| head.to_string());
+        assert_eq!(
+            parent_of(&sibling.path),
+            parent_of(&task.path),
+            "сосед получил другого родителя: {} против {}",
+            sibling.path,
+            task.path
+        );
+        assert!(
+            !sibling.path.starts_with(&format!("{}.", task.path)),
+            "сосед стал потомком"
+        );
     }
 
     /// Полный круг через экран: взять узел, увидеть аренду на доске, завершить работу и увидеть

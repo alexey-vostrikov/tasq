@@ -340,6 +340,7 @@ const TUI_SCREENS: &[(&str, Option<Mode>)] = &[
 fn named_key(name: &str) -> Option<Key> {
     Some(match name {
         "Enter" => Key::Enter,
+        "Insert" => Key::Insert,
         "Esc" => Key::Esc,
         "Tab" => Key::Tab,
         "PgUp" => Key::PageUp,

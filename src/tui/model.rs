@@ -107,6 +107,8 @@ pub enum Key {
     PageUp,
     PageDown,
     Home,
+    /// Клавиша Insert: вставить узел рядом с курсором или комментарий в карточке.
+    Insert,
 }
 
 /// Что человек попросил сделать.
@@ -140,6 +142,8 @@ pub enum Intent {
     ReleaseWork,
     /// Работа провалена: узел возвращается в `todo`, причина в чекпойнте.
     FailWork,
+    /// Вставить задачу под узлом (на доске) или комментарий (в карточке).
+    Insert,
     /// Узел уходит в архив или возвращается из него (`archive`, `archive --undo`).
     ArchiveNode,
     /// Узел удаляется мягко (`rm`): только до начала работы, история остаётся.
@@ -298,6 +302,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // и одно нажатие не должно значить двух разных вещей в зависимости от экрана.
                 K::Char('A') => Some(I::ArchiveNode),
                 K::Char('d') => Some(I::DeleteNode),
+                // Insert в карточке — новый комментарий: клавиша одна и та же на обоих экранах,
+                // разница только в том, что вставляется.
+                K::Insert => Some(I::AddComment),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -324,6 +331,8 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         K::Char('e') => Some(I::Edit),
         K::Char('n') => Some(I::AddNote),
         K::Char('m') => Some(I::AddComment),
+        // Insert на доске вставляет задачу рядом с курсором: родитель берётся по самому узлу.
+        K::Insert => Some(I::Insert),
         K::Char('/') => Some(I::Search),
         K::Char('v') => Some(I::ToggleView),
         K::Char('T') => Some(I::NextTheme),
@@ -706,7 +715,9 @@ impl State {
                 O::Act(intent)
             }
             I::Confirm | I::ApplyStatus => O::Ignored,
-            I::Claim | I::Create | I::Edit | I::AddNote | I::AddComment => O::Act(intent),
+            I::Claim | I::Create | I::Insert | I::Edit | I::AddNote | I::AddComment => {
+                O::Act(intent)
+            }
         }
     }
 
@@ -925,6 +936,21 @@ mod tests {
                 "{wanted:?} потерян в подтверждении"
             );
         }
+    }
+
+    /// Insert вставляет: на доске задачу, в карточке комментарий. Клавиша одна, смысл зависит
+    /// от экрана — и оба пути обязаны быть объявлены в таблице `surface.rs`.
+    #[test]
+    fn insert_means_task_on_the_board_and_comment_in_the_card() {
+        assert_eq!(intent(Mode::Board, K::Insert), Some(I::Insert));
+        assert_eq!(intent(Mode::Node, K::Insert), Some(I::AddComment));
+
+        // Модель получает намерение уже разобранным по экрану: `I::Insert` до неё доходит только
+        // с доски, в карточке та же клавиша приходит как `I::AddComment`.
+        let mut state = State::new(vec![1]);
+        assert_eq!(state.apply(I::Insert), Outcome::Act(I::Insert));
+        state.mode = Mode::Node;
+        assert_eq!(state.apply(I::AddComment), Outcome::Act(I::AddComment));
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

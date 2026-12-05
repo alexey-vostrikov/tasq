@@ -182,7 +182,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("comment add"),
-        tui: Some("карточка: m"),
+        tui: Some("карточка: m, Insert"),
     },
     Operation {
         tool: "comment_delete",
@@ -432,7 +432,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("add"),
-        tui: Some("доска: a"),
+        tui: Some("доска: a, Insert"),
     },
     Operation {
         tool: "node_delete",

@@ -1291,10 +1291,15 @@ fn draw_form(
     status: &Status,
 ) {
     let theme = app.theme;
-    let title = if app.state.editing.is_some() {
-        " правка узла "
+    // Заголовок называет родителя: без него вставка по Insert выглядит как создание ещё одного
+    // корневого эпика, и человек узнаёт, куда попал узел, только после записи.
+    let title: String = if app.state.editing.is_some() {
+        " правка узла ".to_string()
     } else {
-        " новый узел "
+        match &app.form_parent {
+            Some(parent) => format!(" новый узел в {parent} "),
+            None => " новый узел ".to_string(),
+        }
     };
     let mut lines: Vec<Line<'_>> = Vec::new();
     for (index, field) in app.state.fields.iter().enumerate() {

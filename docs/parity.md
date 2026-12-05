@@ -9,12 +9,12 @@
 | операция | команда CLI | профили | в TUI |
 | --- | --- | --- | --- |
 | `activity_log` | `log` | full, core, agent, read-only | нет: экрана журнала нет; план TASQDEV-33.6 |
-| `comment_add` | `comment add` | full, core, agent | карточка: m |
+| `comment_add` | `comment add` | full, core, agent | карточка: m, Insert |
 | `comment_delete` | `comment rm` | full | нет: с экрана комментарий только создаётся и правится; план TASQDEV-34.4 |
 | `comment_list` | `comment ls` | full, core, agent, read-only | карточка |
 | `node_archive` | `archive` | full, agent | карточка: A |
 | `node_batch_update` | `bulk set` | full, core | нет: пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3 |
-| `node_create` | `add` | full, core, agent | доска: a |
+| `node_create` | `add` | full, core, agent | доска: a, Insert |
 | `node_delete` | `rm` | full, core | карточка: d |
 | `node_get` | `show` | full, core, agent, read-only, migration | доска: Enter |
 | `node_list` | `ls` | full, core, agent, read-only | доска |
