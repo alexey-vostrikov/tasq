@@ -1242,6 +1242,31 @@ pub fn project_json(node: &Node, fields: &[&'static str]) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
+/// Виды узлов проекта: адрес (dot-ID) -> вид.
+///
+/// Экрану вид нужен, чтобы спросить матрицу переходов: `status::allowed_next` зависит от вида, а
+/// на доске его нет. В `BoardRow` поле заводить нельзя — доска это публичный формат
+/// `tasq board --json`, и менять его ради удобства одного потребителя значит плодить контракты;
+/// `list` для той же цели тянул бы описания и прогресс поддерева, которых экран не показывает.
+pub fn kind_map(
+    conn: &Connection,
+    project: &Project,
+) -> Result<std::collections::HashMap<String, Kind>> {
+    let mut stmt =
+        conn.prepare("SELECT path, kind FROM nodes WHERE project_id = ?1 AND deleted_at IS NULL")?;
+    let rows = stmt.query_map([project.id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut out = std::collections::HashMap::new();
+    for row in rows {
+        let (path, kind) = row?;
+        if let Some(kind) = Kind::parse(&kind) {
+            out.insert(project.dot_id(&path), kind);
+        }
+    }
+    Ok(out)
+}
+
 /// Список узлов по фильтру, в порядке дерева.
 pub fn list(conn: &Connection, project: &Project, filter: &Filter<'_>) -> Result<Vec<Node>> {
     // Прогресс поддерева берётся из представления, а оно перечисляет пары «предок — потомок».

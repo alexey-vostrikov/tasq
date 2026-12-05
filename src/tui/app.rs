@@ -340,29 +340,17 @@ impl App {
         Ok(())
     }
 
-    /// Перечитывает виды узлов проекта одним запросом.
+    /// Перечитывает виды узлов проекта.
     ///
-    /// Отдельным запросом, а не полем в `BoardRow`: доска — публичный формат `tasq board --json`,
-    /// и добавлять в него поле ради экрана значило бы менять контракт ради удобства одного
-    /// потребителя.
+    /// Запрос живёт в библиотеке (`node::kind_map`), а не здесь: экран обязан получать данные тем
+    /// же путём, что CLI и MCP, иначе трактовка одного поля разойдётся по поверхностям. Полем в
+    /// `BoardRow` это не сделано намеренно: доска — публичный формат `tasq board --json`.
     pub fn load_kinds(
         &mut self,
         conn: &rusqlite::Connection,
         project: &crate::project::Project,
     ) -> crate::Result<()> {
-        let mut stmt = conn
-            .prepare("SELECT path, kind FROM nodes WHERE project_id = ?1 AND deleted_at IS NULL")?;
-        let rows = stmt.query_map([project.id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut kinds = HashMap::new();
-        for row in rows {
-            let (path, kind) = row?;
-            if let Some(kind) = crate::status::Kind::parse(&kind) {
-                kinds.insert(project.dot_id(&path), kind);
-            }
-        }
-        self.kinds = kinds;
+        self.kinds = crate::node::kind_map(conn, project)?;
         Ok(())
     }
 
