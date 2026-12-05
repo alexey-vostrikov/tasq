@@ -167,7 +167,7 @@ fn generation_is_deterministic() {
     assert_eq!(run(&["docs", "--out", first.to_str().expect("p")]).0, 0);
     assert_eq!(run(&["docs", "--out", second.to_str().expect("p")]).0, 0);
 
-    for name in ["cli.md", "mcp-tools.md", "schema.md"] {
+    for name in ["cli.md", "mcp-tools.md", "schema.md", "parity.md"] {
         let left = fs::read_to_string(first.join(name)).expect("left");
         let right = fs::read_to_string(second.join(name)).expect("right");
         assert_eq!(
@@ -199,7 +199,10 @@ fn json_output_lists_written_files() {
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
     assert_eq!(value["ok"], serde_json::json!(true));
     let written = value["written"].as_array().expect("written");
-    assert_eq!(written.len(), 3);
+    // Четыре файла: CLI, каталог инструментов, схема и паритет поверхностей. Число проверяется,
+    // потому что молча не сгенерированный файл — это устаревшая документация, которую гейт
+    // `docs --check` не увидит: сверять нечего.
+    assert_eq!(written.len(), 4);
 }
 
 /// Таблица переходов в spec §7 и матрица в коде — одно правило в двух местах, и расходятся
@@ -426,4 +429,33 @@ fn the_entry_page_mentions_only_real_commands() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[test]
+fn parity_table_names_every_catalogued_tool() {
+    let dir = temp_dir("parity");
+    assert_eq!(run(&["docs", "--out", dir.to_str().expect("p")]).0, 0);
+    let parity = fs::read_to_string(dir.join("parity.md")).expect("parity.md");
+    let tools = fs::read_to_string(dir.join("mcp-tools.md")).expect("mcp-tools.md");
+
+    // Источник имён — таблица операций, а не сами файлы: в `mcp-tools.md` строками вида
+    // ``| `full` |`` начинаются ещё и профили, и сравнение двух документов по этому признаку
+    // дало бы набор имён, которого нигде нет.
+    let missing = |document: &str| -> Vec<&'static str> {
+        tasq::surface::OPERATIONS
+            .iter()
+            .map(|op| op.tool)
+            .filter(|tool| !document.contains(&format!("| `{tool}` |")))
+            .collect::<Vec<_>>()
+    };
+    let absent_from_tools = missing(&tools);
+    let absent_from_parity = missing(&parity);
+    assert!(
+        absent_from_tools.is_empty(),
+        "каталог инструментов потерял операции: {absent_from_tools:?}"
+    );
+    assert!(
+        absent_from_parity.is_empty(),
+        "таблица паритета потеряла операции: {absent_from_parity:?}"
+    );
 }

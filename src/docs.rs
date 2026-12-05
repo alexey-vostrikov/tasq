@@ -36,6 +36,10 @@ pub fn generate(cli: &clap::Command) -> Result<Vec<Generated>> {
             name: "schema.md".to_string(),
             body: render_schema()?,
         },
+        Generated {
+            name: "parity.md".to_string(),
+            body: render_parity(),
+        },
     ])
 }
 
@@ -207,6 +211,69 @@ fn render_tools() -> String {
             }
         ));
     }
+    out
+}
+
+/// Паритет трёх поверхностей: каждая операция каталога, её команда CLI и место на экране.
+///
+/// Файл генерируется, потому что список, который ведут руками, отстаёт от кода на первую же
+/// новую операцию: ровно так разошлись `tags` и `metadata` между CLI и MCP, а TUI до TASQDEV-33.1
+/// в этом списке не было вовсе.
+fn render_parity() -> String {
+    use crate::surface::{OPERATIONS, TUI_ABSENT};
+
+    let mut out = String::new();
+    out.push_str("# Паритет CLI, MCP и TUI\n\n");
+    out.push_str(
+        "Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого \
+строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места \
+на экране и без причины, а названную клавишу сверяет с моделью.\n\n",
+    );
+    let present = OPERATIONS.iter().filter(|op| op.tui.is_some()).count();
+    out.push_str(&format!(
+        "Операций в каталоге: {}. Доступно с экрана: {} ({:.0} %). Недоступно с причиной: {}.\n\n",
+        OPERATIONS.len(),
+        present,
+        100.0 * present as f64 / OPERATIONS.len() as f64,
+        OPERATIONS.len() - present
+    ));
+
+    out.push_str("## Операции\n\n");
+    out.push_str("| операция | команда CLI | профили | в TUI |\n");
+    out.push_str("| --- | --- | --- | --- |\n");
+    for op in OPERATIONS {
+        let profiles: Vec<&str> = Profile::ALL
+            .iter()
+            .filter(|profile| profile.allows(op.tool))
+            .map(|profile| profile.as_str())
+            .collect();
+        let reason = TUI_ABSENT
+            .iter()
+            .find(|(tool, _)| *tool == op.tool)
+            .map(|(_, why)| escape(why))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "| `{}` | {} | {} | {} |\n",
+            op.tool,
+            op.cli
+                .map(|cli| format!("`{cli}`"))
+                .unwrap_or_else(|| "—".to_string()),
+            profiles.join(", "),
+            match op.tui {
+                Some(place) => escape(place),
+                None if reason.is_empty() => "нет, причины нет".to_string(),
+                None => format!("нет: {reason}"),
+            }
+        ));
+    }
+    out.push('\n');
+
+    out.push_str("## Что здесь не паритет\n\n");
+    out.push_str(
+        "Флаги и возможности, которые есть у человека и которых нет у агента, перечислены в \
+`cli_only` у каждой операции и в `CLI_ONLY` для команд без аналога в каталоге; причины — там же. \
+Здесь сведено только то, что делается тремя способами из одного кода.\n",
+    );
     out
 }
 

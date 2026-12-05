@@ -12,6 +12,12 @@
 //! двусторонний: каждая команда CLI обязана быть названа в `cli` у какой-то операции либо в
 //! `CLI_ONLY` с причиной, а каждый флаг команды — объявлен аргументом либо в `cli_only` операции.
 //! Новый флаг или новая команда без объявления краснеют — это и есть то, что не работало.
+//!
+//! Третья поверхность — экран. До TASQDEV-33.1 она описывалась клавишами только в `tui/model.rs`,
+//! из-за чего никто не знал, что из 48 операций с экрана делаются 15: разрыв не измерялся, а
+//! значит и не рос под контролем. Теперь у операции объявлено `tui` (экран и клавиши) либо причина
+//! отсутствия в `TUI_ABSENT`, сторож сверяет названную клавишу с моделью, а `docs/parity.md`
+//! печатает таблицу — число доступных с экрана становится фактом, а не оценкой.
 
 /// Как аргумент инструмента называется в командной строке.
 #[derive(Debug, Clone, Copy)]
@@ -83,6 +89,16 @@ pub struct Operation {
     pub idempotent: bool,
     /// Путь команды CLI (`"add"`, `"dep add"`) или `None` — операция есть только в MCP.
     pub cli: Option<&'static str>,
+    /// Где операция доступна в TUI: экран и клавиши в форме `"доска: c"`, `"карточка"`,
+    /// `"панель проектов: Enter"`. `None` — с экрана не делается, и тогда причина обязана
+    /// лежать в `TUI_ABSENT`.
+    ///
+    /// Поле нужно, чтобы четвёртая поверхность не выпала из объявления: CLI и MCP сведены в
+    /// одну таблицу именно потому, что `tags` и `metadata` появились в CLI на сутки раньше, а
+    /// TUI до сих пор описывался клавишами в одном только `model.rs`. Сторож в
+    /// `surface_checks.rs` сверяет эту строку с моделью: названная клавиша обязана
+    /// разбираться `model::intent` на названном экране, иначе декларация врёт.
+    pub tui: Option<&'static str>,
 }
 /// Все операции каталога.
 pub const OPERATIONS: &[Operation] = &[
@@ -126,6 +142,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("log"),
+        tui: None,
     },
     Operation {
         tool: "comment_add",
@@ -165,6 +182,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("comment add"),
+        tui: Some("карточка: m"),
     },
     Operation {
         tool: "comment_delete",
@@ -204,6 +222,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("comment rm"),
+        tui: None,
     },
     Operation {
         tool: "comment_list",
@@ -236,6 +255,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("comment ls"),
+        tui: Some("карточка"),
     },
     Operation {
         tool: "node_archive",
@@ -277,6 +297,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("archive"),
+        tui: None,
     },
     Operation {
         tool: "node_batch_update",
@@ -316,6 +337,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("bulk set"),
+        tui: None,
     },
     Operation {
         tool: "node_create",
@@ -410,6 +432,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("add"),
+        tui: Some("доска: a"),
     },
     Operation {
         tool: "node_delete",
@@ -435,6 +458,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("rm"),
+        tui: None,
     },
     Operation {
         tool: "node_get",
@@ -463,6 +487,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("show"),
+        tui: Some("доска: Enter"),
     },
     Operation {
         tool: "node_list",
@@ -565,6 +590,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("ls"),
+        tui: Some("доска"),
     },
     Operation {
         tool: "node_move",
@@ -611,6 +637,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("mv"),
+        tui: None,
     },
     Operation {
         tool: "node_reorder",
@@ -636,6 +663,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: None,
+        tui: None,
     },
     Operation {
         tool: "node_restore",
@@ -661,6 +689,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("restore"),
+        tui: None,
     },
     Operation {
         tool: "node_update",
@@ -798,6 +827,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("set"),
+        tui: Some("доска: s, e"),
     },
     Operation {
         tool: "note_delete",
@@ -823,6 +853,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("note rm"),
+        tui: None,
     },
     Operation {
         tool: "note_list",
@@ -862,6 +893,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("note ls"),
+        tui: None,
     },
     Operation {
         tool: "note_save",
@@ -924,6 +956,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("note save"),
+        tui: Some("карточка: n"),
     },
     Operation {
         tool: "note_search",
@@ -949,6 +982,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("note search"),
+        tui: None,
     },
     Operation {
         tool: "project_create",
@@ -981,6 +1015,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("create project"),
+        tui: None,
     },
     Operation {
         tool: "project_delete",
@@ -1006,6 +1041,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("delete project"),
+        tui: None,
     },
     Operation {
         tool: "project_list",
@@ -1016,6 +1052,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("list projects"),
+        tui: Some("панель проектов"),
     },
     Operation {
         tool: "project_select",
@@ -1032,6 +1069,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: None,
+        tui: Some("панель проектов: Enter"),
     },
     Operation {
         tool: "project_update",
@@ -1078,6 +1116,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("update project"),
+        tui: None,
     },
     Operation {
         tool: "session_diff",
@@ -1103,6 +1142,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: None,
+        tui: None,
     },
     Operation {
         tool: "tasq_burnup",
@@ -1155,6 +1195,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("burnup"),
+        tui: None,
     },
     Operation {
         tool: "tasq_claim",
@@ -1234,6 +1275,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("claim"),
+        tui: Some("доска: c"),
     },
     Operation {
         tool: "tasq_context",
@@ -1262,6 +1304,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("ctx"),
+        tui: Some("карточка"),
     },
     Operation {
         tool: "tasq_dashboard",
@@ -1287,6 +1330,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("board"),
+        tui: Some("доска"),
     },
     Operation {
         tool: "tasq_export",
@@ -1316,6 +1360,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("export"),
+        tui: None,
     },
     Operation {
         tool: "tasq_graph",
@@ -1355,6 +1400,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("dep graph"),
+        tui: None,
     },
     Operation {
         tool: "tasq_history",
@@ -1380,6 +1426,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("history"),
+        tui: None,
     },
     Operation {
         tool: "tasq_holdings",
@@ -1396,6 +1443,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("holders"),
+        tui: Some("карточка"),
     },
     Operation {
         tool: "tasq_import",
@@ -1438,6 +1486,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("import"),
+        tui: None,
     },
     Operation {
         tool: "tasq_init",
@@ -1463,6 +1512,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("init"),
+        tui: None,
     },
     Operation {
         tool: "tasq_link",
@@ -1508,6 +1558,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("dep add"),
+        tui: None,
     },
     Operation {
         tool: "tasq_next",
@@ -1540,6 +1591,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("next"),
+        tui: None,
     },
     Operation {
         tool: "tasq_release",
@@ -1603,6 +1655,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("release"),
+        tui: Some("доска: r"),
     },
     Operation {
         tool: "tasq_renew",
@@ -1638,6 +1691,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("renew"),
+        tui: None,
     },
     Operation {
         tool: "tasq_reserve",
@@ -1686,6 +1740,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("reserve"),
+        tui: None,
     },
     Operation {
         tool: "tasq_risk",
@@ -1711,6 +1766,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("risk"),
+        tui: None,
     },
     Operation {
         tool: "tasq_search",
@@ -1736,6 +1792,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("find"),
+        tui: Some("доска: /"),
     },
     Operation {
         tool: "tasq_unlink",
@@ -1775,6 +1832,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("dep rm"),
+        tui: None,
     },
     Operation {
         tool: "template_apply",
@@ -1814,6 +1872,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("template apply"),
+        tui: None,
     },
     Operation {
         tool: "template_delete",
@@ -1839,6 +1898,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("template rm"),
+        tui: None,
     },
     Operation {
         tool: "template_list",
@@ -1855,6 +1915,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("template ls"),
+        tui: None,
     },
     Operation {
         tool: "template_save",
@@ -1903,6 +1964,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("template save"),
+        tui: None,
     },
     Operation {
         tool: "tasq_stats",
@@ -1928,6 +1990,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("stat"),
+        tui: None,
     },
     Operation {
         tool: "comment_update",
@@ -1967,6 +2030,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("comment edit"),
+        tui: None,
     },
 ];
 
@@ -2060,4 +2124,103 @@ pub const CLI_ONLY: &[(&str, &str)] = &[
 ///
 /// Глобальные флаги (`--json`, `--db`, `--project`, `--flush`) — настройка вывода и выбор базы,
 /// а не параметр вызова; их знает каждый инструмент сразу или не знает вовсе.
+/// Операции, которых с экрана нет, — с причиной на каждую.
+///
+/// Список существует, потому что «нет» бывает двух разных видов: не успели и не надо. Первая
+/// причина обязана ссылаться на задачу, иначе через квартал никто не вспомнит, чей это план;
+/// вторая называется вслух, потому что именно она отличает паритет от слепого копирования CLI
+/// в терминальный экран.
+pub const TUI_ABSENT: &[(&str, &str)] = &[
+    ("activity_log", "экрана журнала нет; план TASQDEV-33.6"),
+    (
+        "comment_delete",
+        "с экрана комментарий только создаётся и правится; план TASQDEV-34.4",
+    ),
+    (
+        "comment_update",
+        "правки комментария с экрана нет; план TASQDEV-34.4",
+    ),
+    (
+        "node_archive",
+        "`A` только показывает архив, архивировать с экрана нечем; план TASQDEV-33.3",
+    ),
+    (
+        "node_batch_update",
+        "пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3",
+    ),
+    (
+        "node_delete",
+        "удаление узла с экрана опасно без предпросмотра потомков; план TASQDEV-33.3",
+    ),
+    ("node_move", "экрана переноса нет; план TASQDEV-33.3"),
+    (
+        "node_reorder",
+        "порядок соседей с экрана не меняется; план TASQDEV-33.3",
+    ),
+    (
+        "node_restore",
+        "восстановления удалённого нет; план TASQDEV-33.3",
+    ),
+    ("note_delete", "заметки уходят целиком; TASQDEV-34.1"),
+    ("note_list", "заметки уходят целиком; TASQDEV-34.1"),
+    ("note_search", "заметки уходят целиком; TASQDEV-34.1"),
+    (
+        "project_create",
+        "разовая операция с выводом, который надо читать; CLI по замыслу (docs/tui.md, «Чего в первой версии нет»)",
+    ),
+    (
+        "project_delete",
+        "опасная разовая операция, требует `--force`; CLI по замыслу",
+    ),
+    (
+        "project_update",
+        "переименование ключа двигает все dot-ID; её не делают вслепую; CLI по замыслу",
+    ),
+    (
+        "session_diff",
+        "сводка между сеансами — текст для чтения, не экран; CLI",
+    ),
+    (
+        "tasq_burnup",
+        "ряда и прогноза на экране нет; план TASQDEV-33.6",
+    ),
+    ("tasq_export", "файловая операция; CLI по замыслу"),
+    (
+        "tasq_graph",
+        "mermaid-граф на восьмидесяти колонках не читается; список блокеров — план TASQDEV-33.4",
+    ),
+    (
+        "tasq_history",
+        "истории узла на экране нет; план TASQDEV-33.6",
+    ),
+    ("tasq_import", "файловая операция; CLI по замыслу"),
+    ("tasq_init", "создание базы и проекта; CLI по замыслу"),
+    ("tasq_link", "рёбер с экрана не создаёт; план TASQDEV-33.4"),
+    ("tasq_next", "экрана «что брать» нет; план TASQDEV-33.6"),
+    (
+        "tasq_renew",
+        "аренду с экрана не продлить; план TASQDEV-33.5",
+    ),
+    ("tasq_reserve", "резервов с экрана нет; план TASQDEV-33.5"),
+    (
+        "tasq_risk",
+        "риска на экране нет; план TASQDEV-33.6 и TASQDEV-35.4",
+    ),
+    (
+        "tasq_stats",
+        "экран отдаёт свои счётчики флагом `--stats`, полный отчёт — в CLI",
+    ),
+    (
+        "tasq_unlink",
+        "рёбер с экрана не снимает; план TASQDEV-33.4",
+    ),
+    ("template_apply", "шаблонов с экрана нет; план TASQDEV-33.8"),
+    (
+        "template_delete",
+        "шаблонов с экрана нет; план TASQDEV-33.8",
+    ),
+    ("template_list", "шаблонов с экрана нет; план TASQDEV-33.8"),
+    ("template_save", "шаблонов с экрана нет; план TASQDEV-33.8"),
+];
+
 pub const NOT_AN_ARGUMENT: &[&str] = &["json", "db", "project", "flush", "help", "version"];

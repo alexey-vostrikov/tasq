@@ -315,3 +315,145 @@ fn every_resource_link_points_at_a_declared_resource() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// --- TUI как четвёртая поверхность (TASQDEV-33.1) -------------------------------------------
+//
+// Экран был описан клавишами в одном только `model.rs`: ни таблица паритета, ни документация не
+// знали, какая операция с экрана делается, а какая нет. Из-за этого разрыв никто не измерял, и он
+// вырос до 33 операций из 48. Проверки ниже делают разрыв числом и не дают ему расти молча.
+
+use tasq::surface::TUI_ABSENT;
+use tasq::tui::model::{self, Key, Mode};
+
+/// Экран из объявления и режим модели, который за ним стоит. `None` — экран со своей таблицей
+/// клавиш (панель проектов) либо не интерактивный (строка состояния).
+const TUI_SCREENS: &[(&str, Option<Mode>)] = &[
+    ("доска", Some(Mode::Board)),
+    ("карточка", Some(Mode::Node)),
+    ("форма", Some(Mode::Form)),
+    ("поиск", Some(Mode::Search)),
+    ("панель проектов", None),
+    ("строка состояния", None),
+];
+
+/// Именованные клавиши объявления в клавишу модели. Одиночный символ разбирается отдельно.
+fn named_key(name: &str) -> Option<Key> {
+    Some(match name {
+        "Enter" => Key::Enter,
+        "Esc" => Key::Esc,
+        "Tab" => Key::Tab,
+        "PgUp" => Key::PageUp,
+        "PgDn" => Key::PageDown,
+        "Home" => Key::Home,
+        _ => return None,
+    })
+}
+
+/// Клавиша объявления: символ или имя.
+fn declared_key(name: &str) -> Option<Key> {
+    let mut chars = name.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => Some(Key::Char(ch)),
+        _ => named_key(name),
+    }
+}
+
+/// Разобрать `"карточка: m, Enter"` на экран и список клавиш.
+fn parse_tui(value: &str) -> Option<(&str, Vec<&str>)> {
+    let (screen, keys) = match value.split_once(':') {
+        Some((screen, keys)) => (screen.trim(), keys.split(',').map(str::trim).collect()),
+        None => (value.trim(), Vec::new()),
+    };
+    if TUI_SCREENS.iter().any(|(name, _)| *name == screen) {
+        Some((screen, keys))
+    } else {
+        None
+    }
+}
+
+/// У каждой операции есть место на экране либо причина его отсутствия.
+#[test]
+fn every_operation_declares_a_tui_place_or_a_reason() {
+    let mut both = Vec::new();
+    let mut neither = Vec::new();
+    for op in OPERATIONS {
+        let absent = TUI_ABSENT.iter().any(|(tool, _)| *tool == op.tool);
+        match (op.tui.is_some(), absent) {
+            (true, true) => both.push(op.tool),
+            (false, false) => neither.push(op.tool),
+            _ => {}
+        }
+    }
+    assert!(
+        both.is_empty() && neither.is_empty(),
+        "у операций и объявлен экран, и причина отсутствия: {both:?}\n\
+         у операций нет ни экрана, ни причины: {neither:?}\n\
+         поле `tui` в src/surface.rs либо запись в TUI_ABSENT"
+    );
+}
+
+/// Список «с экрана не делается» называет существующие операции, без повторов и с причиной.
+#[test]
+fn the_tui_absent_list_is_well_formed() {
+    let mut seen = BTreeSet::new();
+    let mut problems = Vec::new();
+    for (tool, reason) in TUI_ABSENT {
+        if !OPERATIONS.iter().any(|op| op.tool == *tool) {
+            problems.push(format!("{tool}: причины нет в каталоге операций"));
+        }
+        if !seen.insert(*tool) {
+            problems.push(format!("{tool}: причина объявлена дважды"));
+        }
+        let planned = reason.contains("TASQDEV-");
+        let decided = reason.contains("по замыслу") || reason.contains("CLI");
+        if reason.trim().len() < 20 {
+            problems.push(format!("{tool}: причина короче, чем вопрос «почему»"));
+        } else if !(planned || decided) {
+            problems.push(format!(
+                "{tool}: причина не названа ни задачей, ни отказом: {reason}"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Экран из объявления существует, а названная клавиша на этом экране делает действие.
+///
+/// Это обратная половина: без неё поле `tui` способно врать «клавиша есть», когда модель её не
+/// разбирает, а выглядит такая правка безупречно — компилятор строку не проверяет.
+#[test]
+fn a_declared_tui_key_is_a_key_the_model_knows() {
+    let mut problems = Vec::new();
+    for op in OPERATIONS {
+        let Some(value) = op.tui else { continue };
+        let Some((screen, keys)) = parse_tui(value) else {
+            problems.push(format!("{}: экран {value} не из списка модели", op.tool));
+            continue;
+        };
+        let mode = TUI_SCREENS
+            .iter()
+            .find(|(name, _)| *name == screen)
+            .and_then(|(_, mode)| *mode);
+        for name in keys {
+            let Some(key) = declared_key(name) else {
+                problems.push(format!("{}: клавиша {name} не символ и не имя", op.tool));
+                continue;
+            };
+            let intent = match mode {
+                Some(mode) => model::intent(mode, key),
+                // «панель проектов» и «строка состояния» живут своей таблицей клавиш.
+                None => model::panel_intent(key),
+            };
+            match intent {
+                None | Some(model::Intent::Type(_)) | Some(model::Intent::Erase) => {
+                    problems.push(format!(
+                        "{}: клавиша {name} на экране «{screen}» ничего не делает",
+                        op.tool
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

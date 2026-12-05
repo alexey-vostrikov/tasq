@@ -164,6 +164,7 @@ operations:
 | [`docs/tui.md`](docs/tui.md) | интерактивный экран: клавиши, панели, темы |
 | [`docs/mcp-tools.md`](docs/mcp-tools.md) | каталог MCP: инструменты, профили, стоимость в токенах |
 | [`docs/schema.md`](docs/schema.md) | фактическая схема базы: таблицы, представления, индексы |
+| [`docs/parity.md`](docs/parity.md) | где каждая операция доступна: CLI, профили MCP, экран TUI — генерируется из `src/surface.rs` |
 | [`templates/`](templates/README.md) | шаблоны деревьев работ, выведенные из истории этого трекера |
 | [`docs/storage-redesign.md`](docs/storage-redesign.md) | путь апгрейда схемы через дамп |
 
@@ -283,6 +284,7 @@ glibc готового артефакта: на bookworm это 2.34, и бин�
 | `docs/cli.md` | описание CLI (clap) | все команды, их флаги, значения по умолчанию и описания |
 | `docs/mcp-tools.md` | каталог `tools/list` | 48 инструментов, доступность по профилям, стоимость в токенах, обязательные аргументы |
 | `docs/schema.md` | свежая база | фактические `CREATE TABLE`/`CREATE VIEW`/`CREATE INDEX` и версия схемы |
+| `docs/parity.md` | `src/surface.rs` | где операция делается: команда CLI, профили MCP, экран и клавиши TUI или причина отсутствия |
 
 Нагрузочный гейт — `make perf` и шаг «Read budget on a ten thousand node project» в CI:
 фикстура 10 000 узлов (глубина 4, веер 3, 250 корневых эпиков) строится заново в отдельном
