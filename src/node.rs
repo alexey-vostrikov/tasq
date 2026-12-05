@@ -46,6 +46,11 @@ pub struct Node {
     pub estimated_hours: Option<f64>,
     pub due_date: Option<String>,
     pub branch: Option<String>,
+    /// Путь рабочего дерева: где именно шла работа по узлу.
+    ///
+    /// У узла, а не у попытки (аренды): узел переживает смену держателя, и адрес работы не
+    /// должен исчезать вместе с арендой.
+    pub worktree: Option<String>,
     pub source_ref: Option<String>,
     /// Метки узла: то, по чему ищут и группируют («api», «dns», «срочно»).
     ///
@@ -307,6 +312,7 @@ fn map_node(row: &Row<'_>, project: &Project) -> rusqlite::Result<Node> {
         estimated_hours: row.get("estimated_hours")?,
         due_date: row.get("due_date")?,
         branch: row.get("branch")?,
+        worktree: row.get("worktree")?,
         source_ref: row.get("source_ref")?,
         tags,
         metadata,
@@ -431,6 +437,8 @@ pub struct NewNode<'a> {
     pub weight: Option<f64>,
     pub source_ref: Option<&'a str>,
     pub branch: Option<&'a str>,
+    /// Путь рабочего дерева; `None` — не задано.
+    pub worktree: Option<&'a str>,
     /// Метки нового узла; `None` — без меток.
     pub tags: Option<&'a [String]>,
 }
@@ -522,9 +530,11 @@ pub fn create(conn: &mut Connection, project: &Project, req: NewNode<'_>) -> Res
     let initial_metadata = join_metadata(req.tags.unwrap_or(&[]), &Default::default());
     tx.execute(
         "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
-                            status, priority, weight, estimated_hours, due_date, branch, source_ref,
+                            status, priority, weight, estimated_hours, due_date, branch, worktree,
+                            source_ref,
                             metadata, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?11, ?17, ?17)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?11, ?18, ?18)",
         params![
             project.id,
             parent_id,
@@ -540,6 +550,7 @@ pub fn create(conn: &mut Connection, project: &Project, req: NewNode<'_>) -> Res
             req.estimated_hours,
             req.due_date,
             req.branch,
+            req.worktree,
             req.source_ref,
             initial_metadata,
             now,
@@ -591,6 +602,8 @@ pub struct Patch<'a> {
     pub estimated_hours: Option<f64>,
     pub source_ref: Option<&'a str>,
     pub branch: Option<&'a str>,
+    /// Путь рабочего дерева: `Some("")` очищает, как у `branch`.
+    pub worktree: Option<&'a str>,
     /// Метки: добавить (не заменяет набор).
     pub tag_add: &'a [String],
     /// Метки: снять.
@@ -888,6 +901,26 @@ pub fn update(
             new,
         });
     }
+    if let Some(worktree) = patch.worktree
+        && node.worktree.as_deref() != Some(worktree)
+    {
+        // Пустая строка снимает путь, как у ветки: NULL — «не задано», '' — значение, которого
+        // не должно быть в базе вовсе.
+        let (value, new) = if worktree.is_empty() {
+            (Value::Null, None)
+        } else {
+            (
+                Value::Text(worktree.to_string()),
+                Some(worktree.to_string()),
+            )
+        };
+        changes.push(Change {
+            column: "worktree",
+            value,
+            old: node.worktree.clone(),
+            new,
+        });
+    }
     // Метки: замена набора, добавление и снятие — одно изменение, а не три. Промежуточные
     // состояния в журнал не попадают: «добавил и снял» в одной правке — это одна правка.
     if patch.tags.is_some() || !patch.tag_add.is_empty() || !patch.tag_remove.is_empty() {
@@ -1176,6 +1209,7 @@ pub const FIELDS: &[&str] = &[
     "estimated_hours",
     "due_date",
     "branch",
+    "worktree",
     "source_ref",
     "tags",
     "metadata",

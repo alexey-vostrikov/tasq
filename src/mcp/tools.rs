@@ -518,6 +518,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     // правило, что у `tasq add`. Ноль заполнений из 356 узлов говорят, что
                     // поле без этого остаётся мёртвым, хотя связывает узел с кодом.
                     branch: crate::git::current_branch().as_deref(),
+                    worktree: None,
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;
@@ -612,6 +613,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     estimated_hours: arg_f64(args, "estimated_hours"),
                     source_ref: arg_str(args, "source_ref"),
                     branch: None,
+                    worktree: None,
                     tag_add: &[],
                     tag_remove: &[],
                     tags: (!set_tags.is_empty()).then_some(set_tags.as_slice()),
@@ -1399,8 +1401,13 @@ const PROJECT_FREE: &[&str] = &[
 /// (десятое, `estimated_hours`, добавлено потому, что оценку ставят именно в момент заведения, а
 /// не после); `node_update` — одиннадцать, но это правка по частям: агент передаёт один-два, а
 /// схема должна назвать все, иначе он не узнает о возможности.
-const WIDER_THAN_USUAL: &[(&str, usize)] =
-    &[("node_list", 12), ("node_create", 10), ("node_update", 13)];
+const WIDER_THAN_USUAL: &[(&str, usize)] = &[
+    ("node_list", 12),
+    ("node_create", 10),
+    // 14 — `worktree`: путь дерева принадлежит узлу, а правят его тем же `set`, что и остальные
+    // поля. Отдельный инструмент стоил бы дороже схемы: имя, описание и бюджет целиком.
+    ("node_update", 14),
+];
 
 #[cfg(test)]
 mod tests {

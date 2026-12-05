@@ -44,6 +44,7 @@ fn add(conn: &mut Connection, project: &Project, title: &str, tags: &[String]) -
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: (!tags.is_empty()).then_some(tags),
         },
     )
@@ -96,6 +97,7 @@ fn tags_are_a_set_not_a_sequence() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             tag_add: &tags(&["api"]),
             ..node::Patch::default()
         },
@@ -123,6 +125,7 @@ fn adding_removing_and_replacing_are_different_intentions() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             tag_add: &tags(&["urgent"]),
             ..node::Patch::default()
         },
@@ -139,6 +142,7 @@ fn adding_removing_and_replacing_are_different_intentions() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             tag_remove: &tags(&["api"]),
             ..node::Patch::default()
         },
@@ -151,6 +155,7 @@ fn adding_removing_and_replacing_are_different_intentions() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             tags: Some(&tags(&["prod", "api"])),
             ..node::Patch::default()
         },
@@ -195,6 +200,7 @@ fn metadata_fields_can_be_set_read_and_removed() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             meta_set: &[
                 ("port".to_string(), "389".to_string()),
                 ("owner".to_string(), "ldap".to_string()),
@@ -213,6 +219,7 @@ fn metadata_fields_can_be_set_read_and_removed() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             meta_set: &[("port".to_string(), "636".to_string())],
             ..node::Patch::default()
         },
@@ -234,6 +241,7 @@ fn metadata_fields_can_be_set_read_and_removed() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             meta_remove: &["owner".to_string()],
             ..node::Patch::default()
         },
@@ -254,6 +262,7 @@ fn an_empty_metadata_key_is_refused() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             meta_set: &[("  ".to_string(), "value".to_string())],
             ..node::Patch::default()
         },
@@ -276,6 +285,7 @@ fn tags_and_metadata_survive_a_dump() {
         &project,
         &node.dot_id,
         node::Patch {
+            worktree: None,
             meta_set: &[("port".to_string(), "389".to_string())],
             ..node::Patch::default()
         },

@@ -977,6 +977,7 @@ pub fn bulk_status(
             project,
             reference,
             node::Patch {
+                worktree: None,
                 status: Some(target),
                 force,
                 // Массовая правка аренды не держит: `in_progress` через неё запрещён.

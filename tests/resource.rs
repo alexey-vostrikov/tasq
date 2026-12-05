@@ -41,6 +41,7 @@ fn fixture(tag: &str) -> (Connection, Project, node::Node) {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -110,6 +111,7 @@ fn overlapping_path_blocks_the_claim_and_names_the_holder() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -164,6 +166,7 @@ fn segment_boundary_is_respected() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -210,6 +213,7 @@ fn glob_patterns_conflict_conservatively() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -264,6 +268,7 @@ fn shared_reservations_coexist_with_shared_only() {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -336,6 +341,7 @@ fn release_frees_the_resources() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -387,6 +393,7 @@ fn expiry_frees_the_resources_without_gc() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -473,6 +480,7 @@ fn reserve_refuses_someone_elses_resources() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

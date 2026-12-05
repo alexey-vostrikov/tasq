@@ -276,6 +276,9 @@ enum Command {
         /// Clear the branch
         #[arg(long = "no-branch", conflicts_with = "branch")]
         no_branch: bool,
+        /// Worktree this node is worked in; without a value — the repository root
+        #[arg(long, value_name = "PATH", num_args = 0..=1)]
+        worktree: Option<Option<String>>,
         /// Allow guarded transitions (reopen a closed node, finish with open children)
         #[arg(long)]
         force: bool,
@@ -2184,6 +2187,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     weight: *weight,
                     source_ref: source.as_deref(),
                     branch: branch_value.as_deref(),
+                    worktree: None,
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;
@@ -2417,6 +2421,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             token,
             branch,
             no_branch,
+            worktree,
             force,
             lock_desc,
             unlock_desc,
@@ -2470,11 +2475,22 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 Some(value) => crate::lease::live_node(&conn, &project, value)?,
                 None => None,
             };
+            // Путь дерева считаем до `Patch`: строку надо держать, пока живёт заимствование.
+            let worktree_value: Option<String> = match worktree {
+                None => None,
+                Some(Some(path)) => Some(path.clone()),
+                Some(None) => Some(git::current_root().unwrap_or_default()),
+            };
             let updated = node::update(
                 &mut conn,
                 &project,
                 reference,
                 Patch {
+                    // Без значения — корень текущего репозитория: путь, который человек почти
+                    // всегда имеет в виду. Вне репозитория — явная пустая строка, а не догадка.
+                    // `Some(None)` — флаг без значения: корень текущего репозитория. Вне git
+                    // это пустая строка, то есть явное «снять путь», а не догадка о каталоге.
+                    worktree: worktree_value.as_deref(),
                     title: title.as_deref(),
                     description: desc.as_deref(),
                     status,

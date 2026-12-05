@@ -107,6 +107,10 @@ pub const FIELD_SOURCES: &[(&str, Source)] = &[
         Source::Command("add берёт ветку из git; --no-branch отказывается"),
     ),
     (
+        "worktree",
+        Source::Command("set --worktree: путь дерева или корень репозитория"),
+    ),
+    (
         "source_ref",
         Source::Command("add --source; читается в show"),
     ),
@@ -129,6 +133,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("estimated_hours", "estimated_hours IS NOT NULL"),
     ("due_date", "due_date IS NOT NULL AND due_date <> ''"),
     ("branch", "branch IS NOT NULL AND branch <> ''"),
+    ("worktree", "worktree IS NOT NULL AND worktree <> ''"),
     ("source_ref", "source_ref IS NOT NULL AND source_ref <> ''"),
     (
         "metadata",

@@ -54,6 +54,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -73,6 +74,7 @@ fn epic_with_history(conn: &mut Connection, project: &Project) -> node::Node {
         project,
         &epic.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Planned),
             actor: Some("человек"),
             ..Patch::default()
@@ -93,6 +95,7 @@ fn a_completed_node_counts_as_done() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -144,6 +147,7 @@ fn a_hand_closed_node_counts_as_done() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -171,6 +175,7 @@ fn a_hand_closed_node_counts_as_done() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Done),
             lease: Some(task.id),
             actor: Some("человек"),
@@ -220,6 +225,7 @@ fn a_node_with_history_but_no_completion_is_not_unknown() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()

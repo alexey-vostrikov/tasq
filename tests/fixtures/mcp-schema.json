@@ -609,6 +609,10 @@
         "weight": {
           "description": "Points for burn-up",
           "type": "number"
+        },
+        "worktree": {
+          "description": "Worktree path",
+          "type": "string"
         }
       },
       "required": [

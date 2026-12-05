@@ -62,6 +62,7 @@ fn fixture(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, Connection, Pr
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )

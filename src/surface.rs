@@ -759,6 +759,13 @@ pub const OPERATIONS: &[Operation] = &[
                 cli: CliName::Same,
             },
             Arg {
+                name: "worktree",
+                kind: Kind::Str,
+                required: false,
+                description: "Worktree path",
+                cli: CliName::Same,
+            },
+            Arg {
                 name: "estimated_hours",
                 kind: Kind::Number,
                 required: false,

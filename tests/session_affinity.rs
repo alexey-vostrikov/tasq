@@ -57,6 +57,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -81,6 +82,7 @@ fn make_ready(conn: &mut Connection, project: &Project, node: &node::Node) {
         project,
         &node.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -110,6 +112,7 @@ fn the_bound_project_wins_even_if_another_scores_higher() {
         &second,
         &foreign.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             priority: Some("critical"),
             actor: Some("человек"),

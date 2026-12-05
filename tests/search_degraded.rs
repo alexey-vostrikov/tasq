@@ -50,6 +50,7 @@ fn fixture(tag: &str) -> (std::path::PathBuf, Connection, Project) {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )

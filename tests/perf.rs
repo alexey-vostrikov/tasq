@@ -211,6 +211,7 @@ fn reading_a_ten_thousand_node_project_stays_within_budget() {
             &project,
             &victim.dot_id,
             node::Patch {
+                worktree: None,
                 priority: Some(&priority),
                 actor: Some("bench"),
                 ..node::Patch::default()

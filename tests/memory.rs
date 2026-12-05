@@ -44,6 +44,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -307,6 +308,7 @@ fn search_finds_nodes_and_notes_by_prefix() {
         &project,
         &epic.dot_id,
         node::Patch {
+            worktree: None,
             description: Some("описать таблицы и индексы"),
             ..node::Patch::default()
         },
@@ -362,6 +364,7 @@ fn search_index_follows_edits() {
         &project,
         &epic.dot_id,
         node::Patch {
+            worktree: None,
             title: Some("Вторая версия"),
             ..node::Patch::default()
         },
@@ -389,6 +392,7 @@ fn context_chain_walks_from_the_root() {
         &project,
         &epic.dot_id,
         node::Patch {
+            worktree: None,
             description: Some("зачем это всё"),
             ..node::Patch::default()
         },
@@ -427,6 +431,7 @@ fn board_groups_by_status_and_flags_overdue_and_leases() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -437,6 +442,7 @@ fn board_groups_by_status_and_flags_overdue_and_leases() {
         &project,
         &overdue.dot_id,
         node::Patch {
+            worktree: None,
             status: Some(Status::Todo),
             ..node::Patch::default()
         },
@@ -491,6 +497,7 @@ fn time_report_counts_attempt_durations() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

@@ -53,6 +53,7 @@ fn add(
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -223,6 +224,7 @@ fn cancelled_work_leaves_the_scope() {
         &project,
         &drop.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Cancelled),
             ..Patch::default()
         },
@@ -242,6 +244,7 @@ fn cancelled_work_leaves_the_scope() {
         &project,
         &keep.dot_id,
         Patch {
+            worktree: None,
             due_date: Some("2001-01-01"),
             ..Patch::default()
         },

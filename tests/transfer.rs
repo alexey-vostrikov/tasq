@@ -45,6 +45,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -68,6 +69,7 @@ fn seeded(tag: &str) -> (Connection, Project) {
             weight: Some(5.0),
             source_ref: Some("src/main.rs:1"),
             branch: Some("main"),
+            worktree: None,
             tags: None,
         },
     )

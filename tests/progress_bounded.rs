@@ -92,6 +92,7 @@ fn seeded_tree(conn: &mut Connection, project: &Project) -> Vec<node::Node> {
             weight: Some(2.0),
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -102,6 +103,7 @@ fn seeded_tree(conn: &mut Connection, project: &Project) -> Vec<node::Node> {
             conn,
             project,
             NewNode {
+                worktree: None,
                 parent: Some(&root.dot_id),
                 title: &format!("Ветка {index}"),
                 kind: None,
@@ -122,6 +124,7 @@ fn seeded_tree(conn: &mut Connection, project: &Project) -> Vec<node::Node> {
                 conn,
                 project,
                 NewNode {
+                    worktree: None,
                     parent: Some(&child.dot_id),
                     title: &format!("Лист {index}.{leaf}"),
                     kind: None,
@@ -360,6 +363,7 @@ fn a_cycle_still_terminates_within_the_step_limit() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -378,6 +382,7 @@ fn a_cycle_still_terminates_within_the_step_limit() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

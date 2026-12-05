@@ -48,6 +48,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -78,6 +79,7 @@ fn depth_limit_stops_the_chain() {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         ) {
@@ -136,6 +138,7 @@ fn kind_must_match_the_depth() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -158,6 +161,7 @@ fn kind_must_match_the_depth() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -195,6 +199,7 @@ fn repeated_state_changes_are_named() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             title: Some("новое имя"),
             ..Patch::default()
         },
@@ -231,6 +236,7 @@ fn finishing_with_an_open_blocker_is_refused() {
         &project,
         &waiting.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Review),
             ..Patch::default()
         },
@@ -253,6 +259,7 @@ fn finishing_with_an_open_blocker_is_refused() {
         &project,
         &waiting.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Done),
             ..Patch::default()
         },
@@ -292,6 +299,7 @@ fn finishing_with_an_open_blocker_is_refused() {
         &project,
         &waiting.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Done),
             ..Patch::default()
         },
@@ -349,6 +357,7 @@ fn patch_records_new_values_and_logs_them() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             estimated_hours: Some(6.5),
             source_ref: Some("src/api.rs:42"),
             branch: Some("feature/x"),
@@ -383,6 +392,7 @@ fn patch_records_new_values_and_logs_them() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             estimated_hours: Some(6.5),
             ..Patch::default()
         },
@@ -465,6 +475,7 @@ fn activity_records_serialise_with_named_fields() {
         &project,
         &epic.dot_id,
         Patch {
+            worktree: None,
             title: Some("Эпик (уточнён)"),
             ..Patch::default()
         },

@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, Result};
 
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 13;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 14;
 pub const DB_DIR: &str = ".tasq";
 pub const DB_FILE: &str = "tasq.db";
 
@@ -55,6 +55,12 @@ fn migrations() -> Vec<(i64, String)> {
     all.push((
         13,
         include_str!("../migrations/0013_global_template_unique.sql").to_string(),
+    ));
+    // v14: рабочее дерево узла. Отдельной строкой, а не правкой тринадцатой: каждая строка списка
+    // — шаг, который уже применили чьи-то базы, и переписывать историю схемы нельзя.
+    all.push((
+        14,
+        include_str!("../migrations/0014_worktree.sql").to_string(),
     ));
     all
 }
@@ -669,7 +675,16 @@ fn run_migrations(conn: &mut Connection, current: i64) -> Result<bool> {
             continue;
         }
         let tx = write_tx(conn)?;
-        tx.execute_batch(sql)?;
+        if let Err(err) = tx.execute_batch(sql) {
+            // Единственная операция, у которой в SQLite нет `IF NOT EXISTS`, — `ALTER TABLE ADD
+            // COLUMN`. Повтор бывает законным: `schema_version` откатывают назад (`tests/
+            // open_concurrency.rs` делает это намеренно, проверяя отказ на старой схеме), и
+            // миграции применяются заново на базе, где колонка уже есть. «Duplicate column» в
+            // таком повторе значит, что шаг своё дело сделал, а не что схема испорчена.
+            if !err.to_string().contains("duplicate column name") {
+                return Err(err.into());
+            }
+        }
         let violations = foreign_key_violations(&tx)?;
         if violations > 0 {
             return Err(Error::MigrationBroken {

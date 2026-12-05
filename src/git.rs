@@ -38,6 +38,23 @@ pub fn current_branch() -> Option<String> {
     Some(name)
 }
 
+/// Корень рабочего дерева, если процесс запущен внутри репозитория.
+///
+/// `git rev-parse --show-toplevel` печатает путь рабочего дерева, а не каталог `.git`, поэтому
+/// отдельный worktree даёт свой путь, а не путь основного дерева — ровно то, что нужно узлу.
+pub fn current_root() -> Option<String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if path.is_empty() { None } else { Some(path) }
+}
+
 /// Разбор аргумента `--branch` в его трёх состояниях.
 ///
 /// `None` — флага не было: фильтр не включается и поле не меняется. `Some(None)` — флаг

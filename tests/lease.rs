@@ -45,6 +45,7 @@ fn fixture(tag: &str) -> (PathBuf, Connection, Project, node::Node) {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -63,6 +64,7 @@ fn fixture(tag: &str) -> (PathBuf, Connection, Project, node::Node) {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -313,6 +315,7 @@ fn completing_with_open_children_stores_done_and_reads_incomplete() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -391,6 +394,7 @@ fn concurrent_claims_let_exactly_one_win() {
             &mut setup,
             &project,
             NewNode {
+                worktree: None,
                 parent: None,
                 title: &format!("Race {round}"),
                 kind: None,

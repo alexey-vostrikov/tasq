@@ -44,6 +44,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -72,6 +73,7 @@ fn add_weighted(
             weight: Some(weight),
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -152,6 +154,7 @@ fn search_is_case_insensitive_for_cyrillic_in_both_paths() {
         &project,
         &epic.dot_id,
         node::Patch {
+            worktree: None,
             description: Some("Описать Таблицы И Индексы"),
             ..node::Patch::default()
         },
@@ -238,6 +241,7 @@ fn cancelled_node_leaves_the_scope() {
         &project,
         &dropped.dot_id,
         node::Patch {
+            worktree: None,
             status: Some(Status::Cancelled),
             ..node::Patch::default()
         },

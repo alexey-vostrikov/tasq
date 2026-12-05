@@ -46,6 +46,7 @@ fn fixture(tag: &str) -> (Fixture, Connection, Project) {
             &mut conn,
             &project,
             NewNode {
+                worktree: None,
                 parent: None,
                 title: &format!("Узел {index}"),
                 kind: None,

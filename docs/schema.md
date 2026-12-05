@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v13**.
+Версия схемы: **v14**.
 
 ## Таблицы
 
@@ -161,7 +161,7 @@ CREATE TABLE "nodes" (
   archived_at        TEXT,
   deleted_at         TEXT,
   created_at         TEXT NOT NULL,
-  updated_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL, worktree TEXT,
   UNIQUE (project_id, path)
 )
 ```

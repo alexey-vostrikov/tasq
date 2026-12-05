@@ -46,6 +46,7 @@ fn add(conn: &mut Connection, project: &Project, title: &str) -> node::Node {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -168,6 +169,7 @@ fn next_explains_why_a_node_is_first() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -186,6 +188,7 @@ fn next_explains_why_a_node_is_first() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -204,6 +207,7 @@ fn next_explains_why_a_node_is_first() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -215,6 +219,7 @@ fn next_explains_why_a_node_is_first() {
             &project,
             &accepted.dot_id,
             node::Patch {
+                worktree: None,
                 status: Some(tasq::status::Status::Todo),
                 ..node::Patch::default()
             },
@@ -273,6 +278,7 @@ fn context_walks_the_chain() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -291,6 +297,7 @@ fn context_walks_the_chain() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

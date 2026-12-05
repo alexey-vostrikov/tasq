@@ -188,6 +188,7 @@ tasq set [ОПЦИИ]
 | `--token` | `TOKEN` | — | Lease token: required to move the node into in_progress |
 | `--branch` | `NAME` | — | Git branch this node belongs to; without a value — the current branch |
 | `--no-branch` | — | — | Clear the branch |
+| `--worktree` | `PATH` | — | Worktree this node is worked in; without a value — the repository root |
 | `--force` | — | — | Allow guarded transitions (reopen a closed node, finish with open children) |
 | `--lock-desc` | — | — | Protect the description from rewrites |
 | `--unlock-desc` | — | — | Allow the description to change again |

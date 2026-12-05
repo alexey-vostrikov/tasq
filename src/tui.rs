@@ -2809,6 +2809,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3124,6 +3125,7 @@ mod tests {
                     weight: None,
                     source_ref: None,
                     branch: None,
+                    worktree: None,
                     tags: None,
                 },
             )
@@ -4231,6 +4233,7 @@ mod tests {
                     weight: None,
                     source_ref: None,
                     branch: None,
+                    worktree: None,
                     tags: None,
                 },
             )

@@ -44,6 +44,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -111,6 +112,7 @@ fn a_manual_transition_is_recorded() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -140,6 +142,7 @@ fn claim_and_completion_are_recorded_with_their_own_causes() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -179,6 +182,7 @@ fn a_voluntary_release_is_not_a_completion() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -218,6 +222,7 @@ fn an_expiry_has_its_own_cause() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -243,6 +248,7 @@ fn finishing_by_hand_does_not_create_a_phantom_expiry() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -274,6 +280,7 @@ fn unblocking_is_recorded_and_gc_is_distinguished() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -341,6 +348,7 @@ fn setting_the_same_status_records_nothing() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -353,6 +361,7 @@ fn setting_the_same_status_records_nothing() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -375,6 +384,7 @@ fn every_row_points_at_a_real_node_and_known_status() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -418,6 +428,7 @@ fn the_import_path_keeps_the_shape_and_cause_of_every_row() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -499,6 +510,7 @@ fn every_node_with_history_starts_with_creation() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -523,6 +535,7 @@ fn every_node_with_history_starts_with_creation() {
         &project,
         &blocker.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Blocked),
             actor: Some("человек"),
             ..Patch::default()

@@ -1228,6 +1228,7 @@ impl App {
                         weight: None,
                         source_ref: None,
                         branch: None,
+                        worktree: None,
                         tags: None,
                     },
                 )?;
@@ -1242,6 +1243,7 @@ impl App {
                     project,
                     &reference,
                     crate::node::Patch {
+                        worktree: None,
                         title: Some(&title),
                         description,
                         priority,
@@ -2835,6 +2837,7 @@ mod tests {
                     weight: None,
                     source_ref: None,
                     branch: None,
+                    worktree: None,
                     tags: None,
                 },
             )
@@ -2914,6 +2917,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -2973,6 +2977,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -2991,6 +2996,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3062,6 +3068,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3140,6 +3147,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3215,6 +3223,7 @@ mod tests {
                     weight: None,
                     source_ref: None,
                     branch: None,
+                    worktree: None,
                     tags: None,
                 },
             )
@@ -3282,6 +3291,7 @@ mod tests {
                     weight: None,
                     source_ref: None,
                     branch: None,
+                    worktree: None,
                     tags: None,
                 },
             )
@@ -3365,6 +3375,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3448,6 +3459,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -3535,6 +3547,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )

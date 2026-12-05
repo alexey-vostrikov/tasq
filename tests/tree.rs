@@ -45,6 +45,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -63,6 +64,7 @@ fn set_status(
         project,
         reference,
         Patch {
+            worktree: None,
             status: Some(status),
             force,
             ..Patch::default()
@@ -181,6 +183,7 @@ fn set_status_leased(
         project,
         reference,
         Patch {
+            worktree: None,
             status: Some(status),
             force,
             lease: Some(node.id),
@@ -217,6 +220,7 @@ fn description_lock_blocks_rewrites() {
         &project,
         &epic.dot_id,
         Patch {
+            worktree: None,
             description: Some("spec v1"),
             description_locked: Some(true),
             ..Patch::default()
@@ -229,6 +233,7 @@ fn description_lock_blocks_rewrites() {
         &project,
         &epic.dot_id,
         Patch {
+            worktree: None,
             description: Some("spec v2"),
             ..Patch::default()
         },
@@ -242,6 +247,7 @@ fn description_lock_blocks_rewrites() {
         &project,
         &epic.dot_id,
         Patch {
+            worktree: None,
             title: Some("Epic renamed"),
             ..Patch::default()
         },
@@ -344,6 +350,7 @@ fn every_mutation_lands_in_the_activity_log() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             priority: Some("high"),
             ..Patch::default()
         },

@@ -51,6 +51,7 @@ impl Fixture {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )
@@ -106,6 +107,7 @@ fn seeded(tag: &str) -> (Fixture, String, String) {
             reference,
             node::Patch {
                 branch: Some(branch),
+                worktree: None,
                 actor: Some("тест"),
                 ..node::Patch::default()
             },
@@ -117,6 +119,7 @@ fn seeded(tag: &str) -> (Fixture, String, String) {
         &fixture.project,
         &other.dot_id,
         node::Patch {
+            worktree: None,
             due_date: Some("2020-01-01"),
             actor: Some("тест"),
             ..node::Patch::default()
@@ -138,6 +141,7 @@ fn a_closed_child_updates_its_parents_progress() {
             &fixture.project,
             &sub,
             node::Patch {
+                worktree: None,
                 status: Some(Status::Todo),
                 actor: Some("тест"),
                 ..node::Patch::default()
@@ -163,6 +167,7 @@ fn a_closed_child_updates_its_parents_progress() {
             &fixture.project,
             &sub,
             node::Patch {
+                worktree: None,
                 status: Some(Status::Idea),
                 actor: Some("тест"),
                 ..node::Patch::default()
@@ -373,6 +378,7 @@ fn a_foreign_project_change_does_not_touch_the_board() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

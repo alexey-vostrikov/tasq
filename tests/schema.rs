@@ -313,6 +313,7 @@ fn an_outdated_database_refuses_to_open_and_migrates_on_command() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )

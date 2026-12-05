@@ -47,6 +47,7 @@ fn fixture(tag: &str) -> (Connection, Project, PathBuf) {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -65,6 +66,7 @@ fn fixture(tag: &str) -> (Connection, Project, PathBuf) {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -74,6 +76,7 @@ fn fixture(tag: &str) -> (Connection, Project, PathBuf) {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()

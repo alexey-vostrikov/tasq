@@ -51,6 +51,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -73,6 +74,7 @@ fn the_default_policy_needs_force() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()
@@ -87,6 +89,7 @@ fn the_default_policy_needs_force() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             force: true,
             actor: Some("человек"),
@@ -120,6 +123,7 @@ fn the_project_may_allow_reopening() {
         &project,
         &task.dot_id,
         Patch {
+            worktree: None,
             status: Some(Status::Todo),
             actor: Some("человек"),
             ..Patch::default()

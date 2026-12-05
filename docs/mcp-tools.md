@@ -8,9 +8,9 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 48 | 6000 | 5925 |
-| `core` | 21 | 3000 | 2983 |
-| `agent` | 29 | 4000 | 3731 |
+| `full` | 48 | 6000 | 5939 |
+| `core` | 21 | 3000 | 2997 |
+| `agent` | 29 | 4000 | 3745 |
 | `read-only` | 18 | 2000 | 1992 |
 | `migration` | 6 | 800 | 597 |
 
@@ -26,7 +26,7 @@
 | `project_select` | full, agent | 84 | `key` | Switch this session to another project; every later call uses it |
 | `node_create` | full, core, agent | 233 | `title` | Create a node; without parent it becomes a root epic |
 | `node_get` | full, core, agent, read-only, migration | 100 | `ref` | One node with children, comments and the parent chain |
-| `node_update` | full, core, agent | 279 | `ref` | Change node fields; only the given fields are touched |
+| `node_update` | full, core, agent | 293 | `ref` | Change node fields; only the given fields are touched |
 | `node_list` | full, core, agent, read-only | 273 | — | List nodes in tree order with light fields |
 | `node_move` | full, core | 151 | `ref` | Move a node under another parent; descendant dot-IDs change |
 | `node_reorder` | full | 103 | `refs` | Set the order of siblings |

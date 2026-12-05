@@ -644,6 +644,7 @@ fn spawn(
             weight: item.weight,
             source_ref: None,
             branch: ctx.branch.as_deref(),
+            worktree: None,
             tags: (!tags.is_empty()).then_some(tags.as_slice()),
         },
     )?;

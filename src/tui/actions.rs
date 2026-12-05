@@ -91,6 +91,7 @@ pub fn set_status(
         project,
         reference,
         node::Patch {
+            worktree: None,
             status: Some(status),
             ..node::Patch::default()
         },
@@ -167,6 +168,7 @@ mod tests {
                 weight: None,
                 source_ref: None,
                 branch: None,
+                worktree: None,
                 tags: None,
             },
         )

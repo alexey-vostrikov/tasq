@@ -44,6 +44,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -249,6 +250,7 @@ fn removing_the_last_blocker_unblocks_the_node() {
         &project,
         &t.task_a.dot_id,
         node::Patch {
+            worktree: None,
             status: Some(Status::Blocked),
             ..node::Patch::default()
         },
@@ -387,6 +389,7 @@ fn next_prefers_priority_due_date_and_unblocking() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -405,6 +408,7 @@ fn next_prefers_priority_due_date_and_unblocking() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -423,6 +427,7 @@ fn next_prefers_priority_due_date_and_unblocking() {
             weight: None,
             source_ref: None,
             branch: None,
+            worktree: None,
             tags: None,
         },
     )
@@ -436,6 +441,7 @@ fn next_prefers_priority_due_date_and_unblocking() {
             &project,
             &accepted.dot_id,
             node::Patch {
+                worktree: None,
                 status: Some(Status::Todo),
                 ..node::Patch::default()
             },
@@ -490,6 +496,7 @@ fn gc_clears_blocked_without_open_blockers() {
         &project,
         &t.task_a.dot_id,
         node::Patch {
+            worktree: None,
             status: Some(Status::Blocked),
             ..node::Patch::default()
         },
