@@ -114,6 +114,16 @@ pub struct App {
     pub comments: Vec<Comment>,
     /// Даты и рабочее дерево выбранного узла: доска их не отдаёт (см. `CardMeta`).
     pub meta: CardMeta,
+    /// Многострочный редактор: открыт поверх формы, текст едет в поле с названием ниже.
+    ///
+    /// `None` — редактор закрыт. Буфер живёт здесь, а не в модели: модель решает, ЧТО делать, а
+    /// что набрано — состояние экрана, как и значения полей.
+    pub editor: Option<super::editor::Buffer>,
+    /// Название поля, в которое редактор вернёт текст.
+    pub editor_field: Option<String>,
+    /// Размер области редактора (ширина, высота): его выставляет отрисовка, а читает буфер, чтобы
+    /// прокрутка шла за курсором. `Cell`, потому что кадр получает `&App`.
+    pub editor_view: std::cell::Cell<(u16, u16)>,
     /// Родитель для формы создания: `None` — корневой эпик (`a`), `Some` — вставка рядом (`Insert`).
     ///
     /// Живёт в `App`, а не в модели: модель не знает адресов, а форма показывает родителя в
@@ -187,6 +197,9 @@ impl App {
             context: Vec::new(),
             comments: Vec::new(),
             meta: CardMeta::default(),
+            editor: None,
+            editor_field: None,
+            editor_view: std::cell::Cell::new((0, 0)),
             form_parent: None,
             kinds: HashMap::new(),
             tokens: HashMap::new(),
@@ -442,6 +455,71 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Открывает многострочный редактор для текущего поля формы.
+    ///
+    /// Редактор есть только у полей, которые пишут разметку: описание узла и текст записи. Ставить
+    /// его на название, приоритет и срок значило бы предложить многострочность там, где её нет в
+    /// схеме, — и человек сохранил бы перевод строки в поле, которое его не примет.
+    pub fn open_editor(&mut self) {
+        let label = self
+            .state
+            .fields
+            .get(self.state.field)
+            .map(|field| field.label.to_string());
+        let Some(label) = label else {
+            self.fail("поле не выбрано");
+            return;
+        };
+        if !matches!(label.as_str(), "описание" | "текст") {
+            self.fail("многострочный редактор — для описания и текста");
+            return;
+        }
+        let value = self.field(&label).unwrap_or_default().to_string();
+        self.editor = Some(super::editor::Buffer::from_text(&value));
+        self.editor_field = Some(label);
+        self.state.back_to = Some(self.state.mode);
+        self.state.mode = Mode::Editor;
+    }
+
+    /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
+    fn editor_key(&mut self, key: Key, _project: &crate::project::Project) {
+        let (width, height) = self.editor_view.get();
+        let Some(buffer) = self.editor.as_mut() else {
+            return;
+        };
+        buffer.set_page(usize::from(height).max(1));
+        match buffer.press(key) {
+            super::editor::Outcome::Continue => {
+                buffer.follow(usize::from(height).max(1), usize::from(width).max(1));
+            }
+            super::editor::Outcome::Accept => {
+                let text = buffer.text();
+                let label = self.editor_field.clone().unwrap_or_default();
+                if let Some(field) = self
+                    .state
+                    .fields
+                    .iter_mut()
+                    .find(|field| field.label == label)
+                {
+                    field.value = text;
+                }
+                self.close_editor(Some(label));
+            }
+            super::editor::Outcome::Cancel => self.close_editor(None),
+        }
+    }
+
+    /// Закрывает редактор. `saved` — название поля, куда вернулся текст, или `None` при отмене.
+    fn close_editor(&mut self, saved: Option<String>) {
+        self.editor = None;
+        self.editor_field = None;
+        self.state.mode = self.state.back_to.take().unwrap_or(Mode::Form);
+        match saved {
+            Some(label) => self.info(format!("{label}: текст записан, Enter — сохранить")),
+            None => self.info("ввод отменён, поле не изменилось"),
+        }
     }
 
     /// Следующая тема по кругу и запоминание выбора в строке состояния.
@@ -1479,6 +1557,14 @@ impl App {
                 self.open_note("comment");
                 return Outcome::Redraw;
             }
+            Intent::EditText => {
+                self.open_editor();
+                return Outcome::Redraw;
+            }
+            Intent::Editor(key) => {
+                self.editor_key(key, project);
+                return Outcome::Redraw;
+            }
             Intent::NextTheme => {
                 self.next_theme();
                 return Outcome::Redraw;
@@ -1677,6 +1763,16 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
     {
         return Some(Key::Char('q'));
     }
+    // Остальные Ctrl-сочетания модель получает как есть: `Ctrl+S` — сохранить в редакторе,
+    // `Ctrl+Z` — отменить, `Ctrl+E` — открыть редактор из формы. Гнать их через `Char` значило бы
+    // не отличить `s` от `Ctrl+S` и сохранять текст на каждой букве.
+    if let (true, KeyCode::Char(c)) = (
+        key.modifiers
+            .contains(ratatui::crossterm::event::KeyModifiers::CONTROL),
+        key.code,
+    ) {
+        return Some(Key::Ctrl(c));
+    }
     match key.code {
         KeyCode::Char(c) => Some(Key::Char(c)),
         KeyCode::Enter => Some(Key::Enter),
@@ -1691,9 +1787,11 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
         KeyCode::PageUp => Some(Key::PageUp),
         KeyCode::PageDown => Some(Key::PageDown),
         KeyCode::Home => Some(Key::Home),
+        KeyCode::End => Some(Key::End),
         // Insert — отдельная клавиша, а не буква: она не набирается в тексте и потому годится
         // для вставки и на доске, и в карточке.
         KeyCode::Insert => Some(Key::Insert),
+        KeyCode::Delete => Some(Key::Delete),
         _ => None,
     }
 }
@@ -2739,6 +2837,8 @@ mod tests {
             (KeyCode::PageUp, Key::PageUp),
             (KeyCode::PageDown, Key::PageDown),
             (KeyCode::Home, Key::Home),
+            (KeyCode::End, Key::End),
+            (KeyCode::Delete, Key::Delete),
         ];
         for (code, expected) in table {
             assert_eq!(
@@ -2747,7 +2847,20 @@ mod tests {
                 "{code:?}"
             );
         }
-        for code in [KeyCode::End, KeyCode::F(5), KeyCode::Delete] {
+        // Сочетания с Ctrl модель получает отдельными клавишами — кроме Ctrl-C, он выше и
+        // означает выход. Функциональные клавиши не нужны ни одному экрану.
+        for (code, expected) in [
+            (KeyCode::Char('s'), Key::Ctrl('s')),
+            (KeyCode::Char('z'), Key::Ctrl('z')),
+            (KeyCode::Char('e'), Key::Ctrl('e')),
+        ] {
+            assert_eq!(
+                key_of(KeyEvent::new(code, KeyModifiers::CONTROL)),
+                Some(expected),
+                "{code:?}"
+            );
+        }
+        for code in [KeyCode::F(5), KeyCode::Null] {
             assert_eq!(
                 key_of(KeyEvent::new(code, KeyModifiers::NONE)),
                 None,
@@ -3736,6 +3849,80 @@ mod tests {
         assert_eq!(description, None, "пустое описание записано строкой");
         assert_eq!(priority, "medium", "приоритет по умолчанию не сохранён");
         assert_eq!(due, None, "пустой срок записан");
+    }
+
+    /// Редактор возвращает текст в то поле, из которого открыт, и не трогает поле при отмене.
+    #[test]
+    fn the_editor_returns_multiline_text_into_its_field() {
+        let (mut conn, project) = simple("editor-round");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-editor");
+        app.open_create();
+        app.state.apply(model::Intent::FieldNext); // описание
+        assert_eq!(app.state.fields[app.state.field].label, "описание");
+
+        app.perform(&mut conn, &project, Intent::EditText);
+        assert_eq!(app.state.mode, Mode::Editor, "редактор не открылся");
+        assert!(
+            app.editor.is_some(),
+            "буфер не создан: печатать будет некуда"
+        );
+
+        for c in "первая строка".chars() {
+            app.perform(&mut conn, &project, Intent::Editor(model::Key::Char(c)));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Enter));
+        for c in "вторая".chars() {
+            app.perform(&mut conn, &project, Intent::Editor(model::Key::Char(c)));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
+
+        assert_eq!(
+            app.state.mode,
+            Mode::Form,
+            "после записи не вернулись в форму"
+        );
+        assert!(app.editor.is_none(), "буфер остался открытым");
+        assert_eq!(
+            app.field("описание"),
+            Some("первая строка\nвторая"),
+            "перевод строки потерялся по дороге"
+        );
+
+        // Отмена: набранное не должно попасть в поле.
+        app.perform(&mut conn, &project, Intent::EditText);
+        for c in "лишнее".chars() {
+            app.perform(&mut conn, &project, Intent::Editor(model::Key::Char(c)));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Esc));
+        assert_eq!(app.state.mode, Mode::Form);
+        assert_eq!(
+            app.field("описание"),
+            Some("первая строка\nвторая"),
+            "Esc переписал поле"
+        );
+    }
+
+    /// Редактор не открывается на полях, которых многострочность не касается: перевод строки в
+    /// названии схема не примет, и предлагать его значит вести человека к отказу.
+    #[test]
+    fn the_editor_refuses_a_field_that_cannot_hold_lines() {
+        let (mut conn, project) = simple("editor-refuse");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-editor");
+        app.open_create();
+        assert_eq!(app.state.fields[app.state.field].label, "название");
+
+        app.perform(&mut conn, &project, Intent::EditText);
+        assert_eq!(app.state.mode, Mode::Form, "редактор открылся на названии");
+        assert!(
+            app.message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("описания и текста"),
+            "отказ не назван: {:?}",
+            app.message
+        );
     }
 
     /// Пустое название отбивает библиотека, и это видно в строке состояния, а запись не идёт.

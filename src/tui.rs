@@ -12,6 +12,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod editor;
 pub mod hits;
 pub mod markdown;
 pub mod model;
@@ -753,6 +754,9 @@ fn frame_height_for(app: &app::App) -> u16 {
     let base = frame_height(&app.board);
     let needed = match app.state.mode {
         model::Mode::Form | model::Mode::Note => 4 + app.state.fields.len() as u16 + 6,
+        // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
+        // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
+        model::Mode::Editor => 20,
         _ => base,
     };
     base.max(needed)
@@ -810,6 +814,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     // это отдельная работа с координатами ввода, и делать её наполовину хуже, чем не делать.
     match app.state.mode {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
+        model::Mode::Editor => draw_editor(frame, app, content, &status),
         model::Mode::Search => draw_search(frame, app, content, &status),
         model::Mode::Node => hits.absorb(draw_card(frame, app, content, &status)),
         _ => match app.state.view {
@@ -984,8 +989,8 @@ const HELP_LINES: &[(&str, &str)] = &[
 ];
 
 /// В карточке те же клавиши значат другое — об этом одна строка, а не второй список.
-const HELP_CARD_NOTE: &str =
-    "в карточке: j/k и PgUp/PgDn листают текст, m — комментарий, n — заметка";
+const HELP_CARD_NOTE: &str = "в карточке: j/k и PgUp/PgDn листают текст, m — комментарий. В форме и в карточке Ctrl+E \
+     открывает многострочный редактор с предпросмотром: Ctrl+S — записать в поле, Esc — отменить";
 
 /// Прямоугольник справки: по центру экрана, не больше содержимого.
 ///
@@ -1314,7 +1319,7 @@ fn draw_form(
     }
     lines.push(Line::from(""));
     lines.push(
-        Line::from("Tab — следующее поле, Enter — записать, Esc — отменить")
+        Line::from("Tab — следующее поле, Ctrl+E — редактор, Enter — записать, Esc — отменить")
             .style(theme.dim_style()),
     );
     frame.render_widget(
@@ -1331,6 +1336,161 @@ fn draw_form(
         area,
     );
 }
+
+/// Многострочный редактор: слева текст с курсором, справа — как он будет выглядеть.
+///
+/// Две панели, а не переключение «текст/вид»: предпросмотр нужен, чтобы писать разметку, не
+/// угадывая, — и он бесполезен, если ради него надо уйти с того места, где правишь.
+fn draw_editor(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let Some(buffer) = &app.editor else {
+        return;
+    };
+    let [body, hint] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
+    let [left, right] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Min(20)]).areas(body);
+    let width = usize::from(left.width.saturating_sub(2)).max(1);
+    let height = usize::from(left.height.saturating_sub(2)).max(1);
+    // Размер области запоминается ДО отрисовки: буфер читает его на следующем нажатии, и порядок
+    // «нарисовали — нажали» тут единственный, при котором прокрутка поспевает за курсором.
+    app.editor_view.set((
+        u16::try_from(width).unwrap_or(1),
+        u16::try_from(height).unwrap_or(1),
+    ));
+
+    let (row, col) = (buffer.row(), buffer.col());
+    let offset = buffer.scroll();
+    let mut lines: Vec<Line<'_>> = Vec::with_capacity(height);
+    for index in offset..offset + height {
+        let some = buffer.lines().get(index);
+        let text = some.map(String::as_str).unwrap_or("");
+        if index != row {
+            let shown: String = text.chars().skip(buffer.left()).collect();
+            lines.push(Line::from(shown).style(theme.text_style()));
+            continue;
+        }
+        // Строка под курсором собирается из трёх частей: до курсора, символ под ним и остаток.
+        // Символ рисуется инверсией — единственный способ показать место ввода в терминале, где
+        // нет отдельного значка каретки.
+        let before: String = text
+            .chars()
+            .skip(buffer.left())
+            .take(col.saturating_sub(buffer.left()))
+            .collect();
+        let under: String = text.chars().skip(col).take(1).collect();
+        let after: String = text
+            .chars()
+            .skip(col + under.chars().count())
+            .take(width.saturating_sub(before.chars().count() + under.chars().count()))
+            .collect();
+        let mut line = Line::from(before).style(theme.text_style());
+        if under.is_empty() {
+            line.push_span(Span::styled(" ", theme.selected_style()));
+        } else {
+            line.push_span(Span::styled(under, theme.selected_style()));
+        }
+        line.push_span(Span::styled(after, theme.text_style()));
+        lines.push(line);
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.focus_style())
+                .title(format!(
+                    " {} ",
+                    app.editor_field.as_deref().unwrap_or("текст")
+                )),
+            status,
+            left.width,
+            theme,
+            false,
+        )),
+        left,
+    );
+
+    // Предпросмотр. Прокрутка ведётся за курсором, и точка отсчёта считается ЧЕСТНО: разметка
+    // до курсора рендерится тем же кодом и её высота — это и есть строка, на которой стоит
+    // курсор. Считать «строка в строку» было бы догадкой: заголовок и таблица занимают больше
+    // одной строки, и предпросмотр уезжал бы от того места, где человек правит.
+    let preview_width = usize::from(right.width.saturating_sub(2)).max(1);
+    let rendered = markdown::render(
+        &markdown::parse(&buffer.text(), theme.text_style(), comment_highlight(theme)),
+        &markdown::Look {
+            width: preview_width,
+            base: theme.text_style(),
+            highlight: comment_highlight(theme),
+            first_budget: None,
+            zebra: &|index| theme.zebra(index),
+            shift: &|_| 0,
+            first_table: 0,
+        },
+    );
+    let anchor = preview_anchor(buffer, preview_width);
+    let visible = usize::from(right.height.saturating_sub(2)).max(1);
+    let shift = anchor.saturating_sub(visible.saturating_sub(1));
+    frame.render_widget(
+        Paragraph::new(rendered.lines)
+            .scroll((u16::try_from(shift).unwrap_or(0), 0))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(theme.border_style())
+                    .title(" разметка "),
+            ),
+        right,
+    );
+
+    frame.render_widget(
+        Paragraph::new(Line::from(
+            "Ctrl+S — записать в поле, Esc — отменить, Ctrl+Z/Y — отмена и возврат",
+        ))
+        .style(theme.dim_style()),
+        hint,
+    );
+}
+
+/// Строка предпросмотра, на которой стоит курсор: высота разметки до курсора.
+///
+/// Очень длинный текст (свыше [`ANCHOR_LIMIT`]) считается без этой точки: разбирать мегабайт на
+/// каждое нажатие дороже, чем польза от точной прокрутки, а такой текст в поле описания не пишут.
+fn preview_anchor(buffer: &editor::Buffer, width: usize) -> usize {
+    if buffer.text().len() > ANCHOR_LIMIT {
+        return buffer.row();
+    }
+    let mut prefix: String = buffer
+        .lines()
+        .iter()
+        .take(buffer.row())
+        .map(|line| format!("{line}\n"))
+        .collect();
+    if let Some(line) = buffer.lines().get(buffer.row()) {
+        prefix.extend(line.chars().take(buffer.col()));
+    }
+    let look = markdown::Look {
+        width,
+        base: Style::default(),
+        highlight: Style::default(),
+        first_budget: None,
+        zebra: &|_| Color::Reset,
+        shift: &|_| 0,
+        first_table: 0,
+    };
+    markdown::render(
+        &markdown::parse(&prefix, Style::default(), Style::default()),
+        &look,
+    )
+    .lines
+    .len()
+}
+
+/// Порог, после которого прокрутка предпросмотра считается по строке, а не по разметке.
+const ANCHOR_LIMIT: usize = 20_000;
 
 /// Поиск: строка запроса и результаты.
 fn draw_search(
@@ -2329,6 +2489,53 @@ mod tests {
         assert!(text.contains("hermes"), "держатель не показан: {text}");
         assert!(text.contains("открыто 1"), "счётчики не показаны: {text}");
         assert!(text.contains("доска"), "заголовок таблицы потерян: {text}");
+    }
+
+    /// Редактор: слева набранный текст с кареткой, справа — та же разметка уже собранной.
+    ///
+    /// Проверяется кадром, а не буфером: смысл экрана в том, что оба вида стоят рядом, и
+    /// «предпросмотр есть» без второй панели было бы правдой лишь наполовину.
+    #[test]
+    fn the_editor_shows_the_text_and_its_rendered_form_side_by_side() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        app.state.fields = vec![model::Field {
+            label: "описание",
+            value: "# план\n\nстрока **жирным**".to_string(),
+        }];
+        app.state.field = 0;
+        app.open_editor();
+        assert_eq!(app.state.mode, model::Mode::Editor);
+
+        let frame = render_once_sized(&app, 80, false);
+        assert!(
+            frame.contains("описание"),
+            "заголовок поля потерян:\n{frame}"
+        );
+        assert!(frame.contains("разметка"), "второй панели нет:\n{frame}");
+        assert!(frame.contains("# план"), "текст не показан:\n{frame}");
+        assert!(
+            frame.contains("Ctrl+S"),
+            "подсказка о сохранении потеряна:\n{frame}"
+        );
+        // Справа разметка СОБРАНА: звёздочки выделения ушли, текст остался. Копия исходника
+        // тоже содержала бы «строка», поэтому проверяется именно отсутствие палок.
+        assert!(
+            frame.contains("строка жирным"),
+            "предпросмотр не собрал выделение:\n{frame}"
+        );
+        assert!(
+            frame.contains("строка **жирным**"),
+            "исходник пропал из левой панели:\n{frame}"
+        );
     }
 
     /// Комментарии разделяются подчёркиванием последней строки, и только её.
