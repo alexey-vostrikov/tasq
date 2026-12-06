@@ -3991,6 +3991,35 @@ mod tests {
         );
     }
 
+    /// Запись формы без единой правки не трогает узел: `updated_at` — это «когда над задачей
+    /// работали», и «нажал Enter, ничего не изменив» работой не является. Проверка через паузу:
+    /// без неё тест прошёл бы и на записи, случившейся в ту же миллисекунду.
+    #[test]
+    fn submitting_an_unchanged_form_does_not_touch_the_node() {
+        let (mut conn, project) = simple("form-nochange");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-nochange");
+        app.open_edit(&conn, &project).expect("открыть правку");
+        let read = |conn: &rusqlite::Connection| -> String {
+            conn.query_row(
+                "SELECT updated_at FROM nodes WHERE title = 'исходный узел'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("updated_at")
+        };
+        let before = read(&conn);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        assert_eq!(
+            app.state.mode,
+            Mode::Board,
+            "форма не закрылась: {:?}",
+            app.message
+        );
+        assert_eq!(read(&conn), before, "метка узла сдвинулась без правок");
+    }
+
     /// Пустое название отбивает библиотека, и это видно в строке состояния, а запись не идёт.
     #[test]
     fn an_empty_title_is_refused_by_the_library() {
