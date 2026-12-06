@@ -1352,9 +1352,27 @@ fn draw_editor(
         return;
     };
     let [body, hint] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
-    let [left, right] =
-        Layout::horizontal([Constraint::Percentage(50), Constraint::Min(20)]).areas(body);
-    let width = usize::from(left.width.saturating_sub(2)).max(1);
+    // На узком экране два столбца дают по сорок знаков — по такому не пишут и не читают. Там
+    // панель одна, и `Ctrl+P` переключает её между текстом и разметкой.
+    // `editor_preview` — единственный переключатель: он же решает, что показать на узком экране,
+    // где обе панели сразу не влезают.
+    let side_by_side = area.width >= NARROW_EDITOR && app.editor_preview;
+    let preview_only = area.width < NARROW_EDITOR && app.editor_preview;
+    let (left, right) = if side_by_side {
+        let [left, right] =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Min(20)]).areas(body);
+        (left, Some(right))
+    } else {
+        (body, None)
+    };
+    if preview_only {
+        draw_preview(frame, app, left, " разметка · Ctrl+P — текст ");
+        draw_editor_hint(frame, app, hint);
+        return;
+    }
+    // Номера строк отнимают у текста свою ширину: без этого длинная строка уезжала бы под них.
+    let gutter = line_numbers_width(buffer.lines().len());
+    let width = usize::from(left.width.saturating_sub(2 + gutter as u16)).max(1);
     let height = usize::from(left.height.saturating_sub(2)).max(1);
     // Размер области запоминается ДО отрисовки: буфер читает его на следующем нажатии, и порядок
     // «нарисовали — нажали» тут единственный, при котором прокрутка поспевает за курсором.
@@ -1369,9 +1387,18 @@ fn draw_editor(
     for index in offset..offset + height {
         let some = buffer.lines().get(index);
         let text = some.map(String::as_str).unwrap_or("");
+        // Номер строки нужен не для навигации (её нет), а чтобы `Ctrl+Home` и `PgDn` не теряли
+        // место: по номеру видно, где ты в тексте.
+        let number = if some.is_some() {
+            format!("{:>gutter$} ", index + 1)
+        } else {
+            " ".repeat(gutter + 1)
+        };
+        let mut line = Line::from(Span::styled(number, theme.dim_style()));
         if index != row {
             let shown: String = text.chars().skip(buffer.left()).collect();
-            lines.push(Line::from(shown).style(theme.text_style()));
+            line.push_span(Span::styled(shown, theme.text_style()));
+            lines.push(line);
             continue;
         }
         // Строка под курсором собирается из трёх частей: до курсора, символ под ним и остаток.
@@ -1388,7 +1415,7 @@ fn draw_editor(
             .skip(col + under.chars().count())
             .take(width.saturating_sub(before.chars().count() + under.chars().count()))
             .collect();
-        let mut line = Line::from(before).style(theme.text_style());
+        line.push_span(Span::styled(before, theme.text_style()));
         if under.is_empty() {
             line.push_span(Span::styled(" ", theme.selected_style()));
         } else {
@@ -1414,15 +1441,33 @@ fn draw_editor(
         left,
     );
 
-    // Предпросмотр. Прокрутка ведётся за курсором, и точка отсчёта считается ЧЕСТНО: разметка
-    // до курсора рендерится тем же кодом и её высота — это и есть строка, на которой стоит
-    // курсор. Считать «строка в строку» было бы догадкой: заголовок и таблица занимают больше
-    // одной строки, и предпросмотр уезжал бы от того места, где человек правит.
-    let preview_width = usize::from(right.width.saturating_sub(2)).max(1);
+    if let Some(right) = right {
+        draw_preview(frame, app, right, " разметка ");
+    }
+    draw_editor_hint(frame, app, hint);
+}
+
+/// Правая панель редактора: разметка, собранная тем же кодом, что и карточка.
+///
+/// Прокрутка ведётся за курсором, и точка отсчёта считается ЧЕСТНО: разметка до курсора
+/// рендерится тем же кодом, и её высота — это строка, на которой стоит курсор. Считать «строка в
+/// строку» было бы догадкой: заголовок и таблица занимают больше одной строки, и предпросмотр
+/// уезжал бы от того места, где человек правит.
+fn draw_preview(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    title: &str,
+) {
+    let theme = app.theme;
+    let Some(buffer) = &app.editor else {
+        return;
+    };
+    let width = usize::from(area.width.saturating_sub(2)).max(1);
     let rendered = markdown::render(
         &markdown::parse(&buffer.text(), theme.text_style(), comment_highlight(theme)),
         &markdown::Look {
-            width: preview_width,
+            width,
             base: theme.text_style(),
             highlight: comment_highlight(theme),
             first_budget: None,
@@ -1431,8 +1476,8 @@ fn draw_editor(
             first_table: 0,
         },
     );
-    let anchor = preview_anchor(buffer, preview_width);
-    let visible = usize::from(right.height.saturating_sub(2)).max(1);
+    let anchor = preview_anchor(buffer, width);
+    let visible = usize::from(area.height.saturating_sub(2)).max(1);
     let shift = anchor.saturating_sub(visible.saturating_sub(1));
     frame.render_widget(
         Paragraph::new(rendered.lines)
@@ -1441,19 +1486,30 @@ fn draw_editor(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(theme.border_style())
-                    .title(" разметка "),
+                    .title(title),
             ),
-        right,
-    );
-
-    frame.render_widget(
-        Paragraph::new(Line::from(
-            "Ctrl+S — записать в поле, Esc — отменить, Ctrl+Z/Y — отмена и возврат",
-        ))
-        .style(theme.dim_style()),
-        hint,
+        area,
     );
 }
+
+/// Строка подсказки под панелями.
+fn draw_editor_hint(frame: &mut ratatui::Frame<'_>, app: &app::App, area: ratatui::layout::Rect) {
+    frame.render_widget(
+        Paragraph::new(Line::from(
+            "Ctrl+S — записать в поле, Esc — отменить, Ctrl+P — текст или разметка",
+        ))
+        .style(app.theme.dim_style()),
+        area,
+    );
+}
+
+/// Ширина колонки номеров: по числу строк, но не больше четырёх знаков.
+fn line_numbers_width(lines: usize) -> usize {
+    lines.to_string().len().min(4)
+}
+
+/// Порог, ниже которого две панели рядом бесполезны: по сорок знаков не читают.
+const NARROW_EDITOR: u16 = 110;
 
 /// Строка предпросмотра, на которой стоит курсор: высота разметки до курсора.
 ///
@@ -2515,7 +2571,8 @@ mod tests {
         app.open_editor();
         assert_eq!(app.state.mode, model::Mode::Editor);
 
-        let frame = render_once_sized(&app, 80, false);
+        // Широкий экран: две панели рядом (160 минус панель проектов — это 138 знаков).
+        let frame = render_once_sized(&app, 160, false);
         assert!(
             frame.contains("описание"),
             "заголовок поля потерян:\n{frame}"
@@ -2535,6 +2592,41 @@ mod tests {
         assert!(
             frame.contains("строка **жирным**"),
             "исходник пропал из левой панели:\n{frame}"
+        );
+
+        // Узкий экран: панель одна. По умолчанию — разметка, `Ctrl+P` отдаёт её тексту.
+        let narrow = render_once_sized(&app, 90, false);
+        assert!(
+            narrow.contains("Ctrl+P"),
+            "на узком экране нет подсказки о переключении:\n{narrow}"
+        );
+        assert!(
+            !narrow.contains("# план"),
+            "на узком экране стоят обе панели сразу:\n{narrow}"
+        );
+        let mut text_only = app::App::new(overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        });
+        text_only.state.fields = vec![model::Field {
+            label: "описание",
+            value: "# план\n\nстрока".to_string(),
+        }];
+        text_only.open_editor();
+        text_only.editor_preview = false;
+        let narrow = render_once_sized(&text_only, 90, false);
+        assert!(
+            narrow.contains("# план"),
+            "Ctrl+P не вернул текст:\n{narrow}"
+        );
+        assert!(
+            narrow.contains("1 "),
+            "номера строк не нарисованы:\n{narrow}"
         );
     }
 

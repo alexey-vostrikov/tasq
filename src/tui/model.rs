@@ -111,6 +111,11 @@ pub enum Key {
     PageDown,
     Home,
     End,
+    /// Ctrl+Home / Ctrl+End — начало и конец всего текста, а не строки.
+    DocStart,
+    DocEnd,
+    /// Ctrl+Shift+Z — вернуть отменённое.
+    Redo,
     /// Клавиша Insert: вставить узел рядом с курсором или комментарий в карточке.
     Insert,
     /// Delete: стереть символ под курсором (в буфере редактора).
@@ -211,6 +216,8 @@ pub enum Intent {
     EditText,
     /// Клавиша внутри редактора: буфер разбирает её сам.
     Editor(Key),
+    /// Отказ от набранного в редакторе, подтверждённый человеком.
+    EditorDiscard,
 }
 
 /// Намерение по режиму и клавише; `None` — клавиша здесь ничего не значит.
@@ -227,6 +234,8 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
     match mode {
         Mode::Note => {
             return match key {
+                // До таблицы печатных символов: иначе `e` стала бы буквой в тексте.
+                K::Ctrl('e') => Some(I::EditText),
                 K::Char(c) => Some(I::Type(c)),
                 K::Backspace => Some(I::Erase),
                 K::Enter => Some(I::SubmitForm),
@@ -546,7 +555,7 @@ impl State {
         match intent {
             // Редактор многострочного текста живёт на экране (`App`): у модели нет ни буфера, ни
             // решения, что делать с нажатием, — её дело назвать намерение, а не исполнять его.
-            I::EditText | I::Editor(_) => O::Act(intent),
+            I::EditText | I::Editor(_) | I::EditorDiscard => O::Act(intent),
             I::MoveDown => self.step(1),
             I::MoveUp => self.step(-1),
             I::ColumnRight => self.shift_column(1),

@@ -170,9 +170,18 @@ impl Buffer {
             Key::End => self.move_cursor(|this| this.col = this.line_len()),
             Key::PageUp => self.move_cursor(|this| this.jump(-(this.page as isize))),
             Key::PageDown => self.move_cursor(|this| this.jump(this.page as isize)),
+            Key::DocStart => self.move_cursor(|this| {
+                this.row = 0;
+                this.col = 0;
+            }),
+            Key::DocEnd => self.move_cursor(|this| {
+                this.row = this.lines.len() - 1;
+                this.col = this.line_len();
+            }),
             Key::Ctrl('s') => return Outcome::Accept,
             Key::Ctrl('z') => self.undo(),
             Key::Ctrl('y') => self.redo(),
+            Key::Redo => self.redo(),
             Key::Esc => return Outcome::Cancel,
             // Остальное (`Insert`, `BackTab`, чужие Ctrl) в буфере не значит ничего.
             _ => {}
@@ -442,6 +451,28 @@ mod tests {
             buffer.scroll(),
             buffer.scroll() + 10
         );
+    }
+
+    #[test]
+    fn ctrl_home_and_ctrl_end_move_through_the_whole_text() {
+        let mut buffer = Buffer::from_text("первая\nвторая\nтретья");
+        buffer.press(Key::DocStart);
+        assert_eq!((buffer.row(), buffer.col()), (0, 0));
+        buffer.press(Key::DocEnd);
+        assert_eq!(
+            (buffer.row(), buffer.col()),
+            (2, 6),
+            "конец последней строки"
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_z_returns_what_was_undone() {
+        let mut buffer = typed("план");
+        buffer.press(Key::Ctrl('z'));
+        assert_eq!(buffer.text(), "");
+        buffer.press(Key::Redo);
+        assert_eq!(buffer.text(), "план");
     }
 
     #[test]

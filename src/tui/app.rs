@@ -121,6 +121,14 @@ pub struct App {
     pub editor: Option<super::editor::Buffer>,
     /// Название поля, в которое редактор вернёт текст.
     pub editor_field: Option<String>,
+    /// Текст поля на момент открытия: по нему видно, есть ли что терять при отмене.
+    pub editor_original: String,
+    /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
+    /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
+    pub editor_return: Mode,
+    /// Показывать ли предпросмотр вторым столбцом. На узком экране два столбца по сорок знаков
+    /// бесполезны, поэтому там предпросмотр занимает весь экран и переключается `Ctrl+P`.
+    pub editor_preview: bool,
     /// Размер области редактора (ширина, высота): его выставляет отрисовка, а читает буфер, чтобы
     /// прокрутка шла за курсором. `Cell`, потому что кадр получает `&App`.
     pub editor_view: std::cell::Cell<(u16, u16)>,
@@ -199,6 +207,9 @@ impl App {
             meta: CardMeta::default(),
             editor: None,
             editor_field: None,
+            editor_original: String::new(),
+            editor_return: Mode::Board,
+            editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
             form_parent: None,
             kinds: HashMap::new(),
@@ -479,12 +490,19 @@ impl App {
         let value = self.field(&label).unwrap_or_default().to_string();
         self.editor = Some(super::editor::Buffer::from_text(&value));
         self.editor_field = Some(label);
-        self.state.back_to = Some(self.state.mode);
+        self.editor_original = value;
+        self.editor_preview = true;
+        self.editor_return = self.state.mode;
         self.state.mode = Mode::Editor;
     }
 
     /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
     fn editor_key(&mut self, key: Key, _project: &crate::project::Project) {
+        // Ctrl+P переключает предпросмотр и до буфера не доходит: это вид экрана, а не текст.
+        if key == Key::Ctrl('p') {
+            self.editor_preview = !self.editor_preview;
+            return;
+        }
         let (width, height) = self.editor_view.get();
         let Some(buffer) = self.editor.as_mut() else {
             return;
@@ -507,7 +525,23 @@ impl App {
                 }
                 self.close_editor(Some(label));
             }
-            super::editor::Outcome::Cancel => self.close_editor(None),
+            super::editor::Outcome::Cancel => {
+                // Esc без правок закрывает сразу: спрашивать «точно?» там, где терять нечего, —
+                // лишний шаг. Изменённый текст отбивается вопросом, иначе случайный Esc стоил бы
+                // абзаца работы.
+                let changed = self
+                    .editor
+                    .as_ref()
+                    .map(|buffer| buffer.text() != self.editor_original)
+                    .unwrap_or(false);
+                if changed {
+                    self.state.back_to = Some(Mode::Editor);
+                    self.state.pending = Some(Intent::EditorDiscard);
+                    self.state.mode = Mode::Confirm;
+                } else {
+                    self.close_editor(None);
+                }
+            }
         }
     }
 
@@ -515,7 +549,7 @@ impl App {
     fn close_editor(&mut self, saved: Option<String>) {
         self.editor = None;
         self.editor_field = None;
-        self.state.mode = self.state.back_to.take().unwrap_or(Mode::Form);
+        self.state.mode = self.editor_return;
         match saved {
             Some(label) => self.info(format!("{label}: текст записан, Enter — сохранить")),
             None => self.info("ввод отменён, поле не изменилось"),
@@ -1561,6 +1595,10 @@ impl App {
                 self.open_editor();
                 return Outcome::Redraw;
             }
+            Intent::EditorDiscard => {
+                self.close_editor(None);
+                return Outcome::Redraw;
+            }
             Intent::Editor(key) => {
                 self.editor_key(key, project);
                 return Outcome::Redraw;
@@ -1763,15 +1801,22 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
     {
         return Some(Key::Char('q'));
     }
+    let ctrl = key
+        .modifiers
+        .contains(ratatui::crossterm::event::KeyModifiers::CONTROL);
+    let shift = key
+        .modifiers
+        .contains(ratatui::crossterm::event::KeyModifiers::SHIFT);
+    // Ctrl+Shift+Z — возврат отменённого, и он проверяется ДО общего Ctrl: иначе сочетание ушло бы
+    // в модель как Ctrl+'z' и отменяло бы вместо возврата.
+    if ctrl && shift && matches!(key.code, KeyCode::Char('z') | KeyCode::Char('Z')) {
+        return Some(Key::Redo);
+    }
     // Остальные Ctrl-сочетания модель получает как есть: `Ctrl+S` — сохранить в редакторе,
     // `Ctrl+Z` — отменить, `Ctrl+E` — открыть редактор из формы. Гнать их через `Char` значило бы
     // не отличить `s` от `Ctrl+S` и сохранять текст на каждой букве.
-    if let (true, KeyCode::Char(c)) = (
-        key.modifiers
-            .contains(ratatui::crossterm::event::KeyModifiers::CONTROL),
-        key.code,
-    ) {
-        return Some(Key::Ctrl(c));
+    if let (true, KeyCode::Char(c)) = (ctrl, key.code) {
+        return Some(Key::Ctrl(c.to_ascii_lowercase()));
     }
     match key.code {
         KeyCode::Char(c) => Some(Key::Char(c)),
@@ -1786,6 +1831,10 @@ pub fn key_of(key: KeyEvent) -> Option<Key> {
         KeyCode::Backspace => Some(Key::Backspace),
         KeyCode::PageUp => Some(Key::PageUp),
         KeyCode::PageDown => Some(Key::PageDown),
+        // Ctrl+Home/End — весь текст, а не строка: у `Home`/`End` без Ctrl другой смысл, и эти
+        // строки обязаны стоять выше общих.
+        KeyCode::Home if ctrl => Some(Key::DocStart),
+        KeyCode::End if ctrl => Some(Key::DocEnd),
         KeyCode::Home => Some(Key::Home),
         KeyCode::End => Some(Key::End),
         // Insert — отдельная клавиша, а не буква: она не набирается в тексте и потому годится
@@ -3889,17 +3938,34 @@ mod tests {
             "перевод строки потерялся по дороге"
         );
 
-        // Отмена: набранное не должно попасть в поле.
+        // Отмена после правок спрашивает подтверждение: случайный Esc иначе стоил бы абзаца.
         app.perform(&mut conn, &project, Intent::EditText);
         for c in "лишнее".chars() {
             app.perform(&mut conn, &project, Intent::Editor(model::Key::Char(c)));
         }
         app.perform(&mut conn, &project, Intent::Editor(model::Key::Esc));
+        assert_eq!(
+            app.state.mode,
+            Mode::Confirm,
+            "Esc с изменениями закрыл редактор молча"
+        );
+        app.state.apply(model::Intent::Confirm);
+        app.perform(&mut conn, &project, Intent::EditorDiscard);
         assert_eq!(app.state.mode, Mode::Form);
+        assert!(app.editor.is_none(), "буфер пережил отказ");
         assert_eq!(
             app.field("описание"),
             Some("первая строка\nвторая"),
             "Esc переписал поле"
+        );
+
+        // Без правок Esc закрывает сразу: спрашивать не о чем.
+        app.perform(&mut conn, &project, Intent::EditText);
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Esc));
+        assert_eq!(
+            app.state.mode,
+            Mode::Form,
+            "Esc без правок потребовал подтверждения"
         );
     }
 
