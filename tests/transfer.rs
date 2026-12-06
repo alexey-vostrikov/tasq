@@ -69,7 +69,7 @@ fn seeded(tag: &str) -> (Connection, Project) {
             weight: Some(5.0),
             source_ref: Some("src/main.rs:1"),
             branch: Some("main"),
-            worktree: None,
+            worktree: Some("/srv/worktrees/itt-1"),
             tags: None,
         },
     )
@@ -167,6 +167,9 @@ fn round_trip_into_a_clean_database_keeps_everything() {
     assert_eq!(epic.estimated_hours, Some(8.0));
     assert_eq!(epic.due_date.as_deref(), Some("2099-01-01"));
     assert_eq!(epic.branch.as_deref(), Some("main"));
+    // Путь рабочего дерева обязан пережить документ: иначе `export` → `import` теряет его молча,
+    // и следующий, кто откроет узел, пойдёт искать работу по всему диску.
+    assert_eq!(epic.worktree.as_deref(), Some("/srv/worktrees/itt-1"));
     assert_eq!(epic.source_ref.as_deref(), Some("src/main.rs:1"));
 
     let links = edge::list(&target, &target_project, None).expect("edges");

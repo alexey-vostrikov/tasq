@@ -901,8 +901,11 @@ pub fn update(
             new,
         });
     }
+    // Пустая строка на узле без пути — не изменение: форма правки всегда отдаёт поле, и без
+    // этой проверки каждое сохранение писало бы в журнал «worktree: NULL -> NULL».
     if let Some(worktree) = patch.worktree
         && node.worktree.as_deref() != Some(worktree)
+        && !(worktree.is_empty() && node.worktree.is_none())
     {
         // Пустая строка снимает путь, как у ветки: NULL — «не задано», '' — значение, которого
         // не должно быть в базе вовсе.

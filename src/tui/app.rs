@@ -45,6 +45,24 @@ pub enum Level {
 pub struct Comment {
     pub author: String,
     pub text: String,
+    /// Когда написан: карточка сравнивает его с `updated_at` узла. Комментарий `updated_at` не
+    /// двигает, и без этой даты «последнее изменение» показывало бы правку описания, которой не
+    /// было.
+    pub created_at: String,
+}
+
+/// Что карточка знает о выбранном узле помимо доски: даты и путь рабочего дерева.
+///
+/// Доска (`BoardRow`) этих полей не отдаёт и отдавать не должна: она публичный формат
+/// `tasq board --json`, и раздувать его ради экрана значило бы менять контракт ради одного
+/// потребителя.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CardMeta {
+    pub created_at: String,
+    pub updated_at: String,
+    pub worktree: Option<String>,
+    /// Когда написан последний видимый комментарий, если он новее `updated_at`.
+    pub commented_at: Option<String>,
 }
 
 pub struct App {
@@ -95,6 +113,8 @@ pub struct App {
     pub context: Vec<String>,
     pub notes: Vec<String>,
     pub comments: Vec<Comment>,
+    /// Даты и рабочее дерево выбранного узла: доска их не отдаёт (см. `CardMeta`).
+    pub meta: CardMeta,
     /// Родитель для формы создания: `None` — корневой эпик (`a`), `Some` — вставка рядом (`Insert`).
     ///
     /// Живёт в `App`, а не в модели: модель не знает адресов, а форма показывает родителя в
@@ -168,6 +188,7 @@ impl App {
             context: Vec::new(),
             notes: Vec::new(),
             comments: Vec::new(),
+            meta: CardMeta::default(),
             form_parent: None,
             kinds: HashMap::new(),
             tokens: HashMap::new(),
@@ -389,8 +410,15 @@ impl App {
         };
         // Описание — отдельным чтением: доска его не отдаёт, а панель под канбаном без него
         // показывает то же, что и колонка, то есть ничего нового.
+        self.meta = CardMeta::default();
         if let Ok(node) = crate::node::resolve(conn, project, &reference) {
             self.detail = node.description.unwrap_or_default();
+            self.meta = CardMeta {
+                created_at: node.created_at,
+                updated_at: node.updated_at,
+                worktree: node.worktree,
+                commented_at: None,
+            };
         }
         // Ошибка чтения панели не должна ломать доску: панель — удобство, а доска — работа.
         if let Ok(chain) = crate::overview::context(conn, project, &reference) {
@@ -406,10 +434,19 @@ impl App {
             }
         }
         if let Ok(comments) = crate::comment::list(conn, project, &reference, false) {
+            // Комментарии идут от старых к новым в исходном списке, а карточка показывает
+            // последние пять; дата «последнего» берётся ДО усечения: если в узле двадцать
+            // комментариев, самый свежий всё равно последний.
+            if let Some(last) = comments.last()
+                && last.created_at > self.meta.updated_at
+            {
+                self.meta.commented_at = Some(last.created_at.clone());
+            }
             for comment in comments.into_iter().rev().take(5) {
                 self.comments.push(Comment {
                     author: comment.author.unwrap_or_else(|| "-".to_string()),
                     text: comment.content,
+                    created_at: comment.created_at,
                 });
             }
         }
@@ -519,6 +556,10 @@ impl App {
             model::Field {
                 label: "срок",
                 value: node.due_date.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "worktree",
+                value: node.worktree.clone().unwrap_or_default(),
             },
         ];
         self.state.field = 0;
@@ -1164,6 +1205,7 @@ impl App {
         let description = self.field("описание").unwrap_or_default().to_string();
         let priority = self.field("приоритет").unwrap_or_default().to_string();
         let due = self.field("срок").unwrap_or_default().to_string();
+        let worktree = self.field("worktree").unwrap_or_default().to_string();
         let text = self.field("текст").unwrap_or_default().to_string();
 
         match self.state.mode {
@@ -1208,6 +1250,10 @@ impl App {
         let description = Some(description.as_str()).filter(|text| !text.trim().is_empty());
         let due = Some(due.as_str()).filter(|text| !text.trim().is_empty());
         let priority = Some(priority.as_str()).filter(|text| !text.trim().is_empty());
+        // Поле формы есть всегда, поэтому пустое значение значит «снять путь», а не «не трогать»;
+        // `node::update` не считает изменением пустое на пустом.
+        let worktree =
+            Some(worktree.trim()).filter(|path| !path.is_empty() || self.meta.worktree.is_some());
 
         match self.state.editing.clone() {
             None => {
@@ -1243,7 +1289,7 @@ impl App {
                     project,
                     &reference,
                     crate::node::Patch {
-                        worktree: None,
+                        worktree,
                         title: Some(&title),
                         description,
                         priority,
@@ -2178,6 +2224,7 @@ mod tests {
         app.comments = vec![Comment {
             author: "hermes".to_string(),
             text: "| ключ | инфраструктурная | ответственность |\n|---|---|---|\n| a | разработческая | эксплуатационная |".to_string(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
         }];
         let terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).expect("terminal");
@@ -2948,6 +2995,69 @@ mod tests {
             .query_row("SELECT expires_at FROM attempts", [], |row| row.get(0))
             .expect("срок");
         assert!(after > before, "срок не сдвинулся: {before} -> {after}");
+    }
+
+    /// Карточка знает даты и путь дерева, а «изменён» не врёт про комментарий.
+    ///
+    /// `updated_at` узла комментарий не двигает, поэтому свежий комментарий обязан называться
+    /// отдельной строкой — иначе человек прочитает «изменён вчера» про узел, где сегодня
+    /// обсуждали решение.
+    #[test]
+    fn the_card_carries_dates_and_the_worktree() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tasq-card-meta-{nanos}"));
+        let outcome = crate::db::init(&dir, "META", "meta").expect("init");
+        let mut conn = crate::db::open(std::path::Path::new(&outcome.db_path)).expect("open");
+        let project = crate::project::first_project(&conn).expect("project");
+        let node = crate::node::create(
+            &mut conn,
+            &project,
+            crate::node::NewNode {
+                parent: None,
+                title: "узел с деревом",
+                kind: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                estimated_hours: None,
+                weight: None,
+                source_ref: None,
+                branch: None,
+                worktree: Some("/srv/worktrees/itt-77"),
+                tags: None,
+            },
+        )
+        .expect("node");
+
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-tui");
+        app.reload_card(&conn, &project).expect("карточка");
+        assert_eq!(
+            app.meta.worktree.as_deref(),
+            Some("/srv/worktrees/itt-77"),
+            "путь дерева не доехал до карточки"
+        );
+        assert!(!app.meta.created_at.is_empty() && !app.meta.updated_at.is_empty());
+        assert_eq!(app.meta.commented_at, None, "комментариев ещё нет");
+
+        // Комментарий новее узла — карточка обязана это назвать.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::comment::add(&mut conn, &project, &node.dot_id, "решение", "tui")
+            .expect("комментарий");
+        app.reload_card(&conn, &project).expect("карточка");
+        let commented = app
+            .meta
+            .commented_at
+            .as_deref()
+            .expect("комментарий не замечен");
+        assert!(
+            commented > app.meta.updated_at.as_str(),
+            "дата комментария не новее узла: {commented} против {}",
+            app.meta.updated_at
+        );
     }
 
     /// Вставка по Insert создаёт задачу под тем, на чём стоит курсор: на эпике — в него, на

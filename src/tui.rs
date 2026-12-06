@@ -1379,6 +1379,55 @@ fn draw_search(
         results,
     );
 }
+/// Дата-время из базы в виде, пригодном для чтения человеком: `2026-12-05 20:33`.
+///
+/// В базе время лежит строкой RFC 3339 (`2026-12-05T20:33:48.249Z`). Печатать её как есть
+/// значило бы тратить колонку на `T` и миллисекунды, которых никто не читает; часовой пояс не
+/// пересчитывается — экран показывает то же время, что и `ls --json`, иначе два ответа на один
+/// вопрос разошлись бы.
+fn stamp(iso: &str) -> String {
+    match iso.split_once('T') {
+        Some((date, rest)) if rest.len() >= 5 => format!("{date} {}", &rest[..5]),
+        _ => iso.to_string(),
+    }
+}
+
+/// Возраст строки времени словами: «2 ч назад».
+///
+/// Часы и дни считаются по UTC, как и всё время в базе. Врут они только при расхождении часов
+/// машины с базой, и тогда разница видна сразу: отрицательный возраст печатается как «сейчас».
+fn age(iso: &str, now: time::OffsetDateTime) -> String {
+    use time::format_description::well_known::Rfc3339;
+    let Ok(then) = time::OffsetDateTime::parse(iso, &Rfc3339) else {
+        return String::new();
+    };
+    let seconds = (now - then).whole_seconds();
+    match seconds {
+        s if s < 60 => "сейчас".to_string(),
+        s if s < 3_600 => format!("{} мин назад", s / 60),
+        s if s < 86_400 => format!("{} ч назад", s / 3_600),
+        s => format!("{} дн назад", s / 86_400),
+    }
+}
+
+/// Путь, усечённый посередине: `/srv/…/itt-1234`.
+///
+/// Вбок путь не прокрутить: карточка рисует строку целиком. Обрезать хвост значило бы потерять
+/// имя дерева — единственное, что различает два worktree одного проекта, поэтому усекается
+/// середина, а начало и конец остаются.
+fn short_path(path: &str, width: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= width || width < 8 {
+        return path.to_string();
+    }
+    let keep = width.saturating_sub(1);
+    let head = keep / 2;
+    let tail = keep - head;
+    let left: String = chars[..head].iter().collect();
+    let right: String = chars[chars.len() - tail..].iter().collect();
+    format!("{left}…{right}")
+}
+
 /// Карточка узла: единственный полный вид узла — метаданные, контекст, описание, заметки,
 /// комментарии, с прокруткой по строкам и полосой на границе.
 ///
@@ -1437,6 +1486,34 @@ fn draw_card(
             }
             None => Line::from("держатель -").style(theme.dim_style()),
         },
+        // Даты и дерево. `изменён` — это `updated_at` узла; комментарий его не двигает, поэтому
+        // свежий комментарий называется отдельной строкой, иначе строка «изменён» врала бы про
+        // то, что изменилось.
+        Line::from({
+            let now = time::OffsetDateTime::now_utc();
+            format!(
+                "создан {} ({})   изменён {} ({})",
+                stamp(&app.meta.created_at),
+                age(&app.meta.created_at, now),
+                stamp(&app.meta.updated_at),
+                age(&app.meta.updated_at, now)
+            )
+        })
+        .style(theme.dim_style()),
+        match &app.meta.commented_at {
+            Some(at) => Line::from(format!(
+                "комментарий {} ({})",
+                stamp(at),
+                age(at, time::OffsetDateTime::now_utc())
+            ))
+            .style(theme.dim_style()),
+            None => Line::from(""),
+        },
+        Line::from(match &app.meta.worktree {
+            Some(path) => format!("worktree {}", short_path(path, width)),
+            None => "worktree -".to_string(),
+        })
+        .style(theme.dim_style()),
     ];
 
     // Текст переносится ЗАРАНЕЕ, а не виджетом: `Wrap` включён быть не может. Он переносил бы
@@ -2186,6 +2263,36 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
+    /// Путь усекается посередине: конец — имя дерева, единственное, что различает два worktree
+    /// одного проекта, и терять его нельзя.
+    #[test]
+    fn a_long_path_is_cut_in_the_middle() {
+        let path = "/home/avostrikov/DevOps/worktrees/itt-2026-1234";
+        let cut = short_path(path, 20);
+        assert_eq!(cut.chars().count(), 20, "ширина не та: {cut}");
+        assert!(cut.starts_with("/home/avo"), "потеряно начало: {cut}");
+        assert!(cut.ends_with("-1234"), "потеряно имя дерева: {cut}");
+        assert!(cut.contains('…'), "усечение не показано: {cut}");
+        // Короткий путь не трогается вовсе: усечение ради усечения портит читаемость.
+        assert_eq!(short_path("/srv/wt", 20), "/srv/wt");
+    }
+
+    /// Дата печатается без `T` и миллисекунд, а возраст — словами.
+    #[test]
+    fn a_stamp_and_its_age_read_like_a_person_wrote_them() {
+        assert_eq!(stamp("2026-12-05T20:33:48.249Z"), "2026-12-05 20:33");
+        let now = time::OffsetDateTime::parse(
+            "2026-12-05T22:33:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .expect("время");
+        assert_eq!(age("2026-12-05T20:33:00Z", now), "2 ч назад");
+        assert_eq!(age("2026-12-03T20:33:00Z", now), "2 дн назад");
+        assert_eq!(age("2026-12-05T22:32:40Z", now), "сейчас");
+        // Мусор не печатается словами «0 с назад»: пустая строка честнее выдуманного возраста.
+        assert_eq!(age("не время", now), "");
+    }
+
     /// Кадр действительно содержит доску: ключ проекта, шапку и строку узла.
     ///
     /// Проверяется по буферу, а не по пикселям: раскладку смотреть глазами, а утверждать надо
@@ -2268,10 +2375,12 @@ mod tests {
             app::Comment {
                 author: "hermes".to_string(),
                 text: "первый комментарий, длинный настолько, что переносится".to_string(),
+                created_at: "2026-12-05T10:00:00.000Z".to_string(),
             },
             app::Comment {
                 author: "hermes".to_string(),
                 text: "второй".to_string(),
+                created_at: "2026-12-05T10:00:00.000Z".to_string(),
             },
         ];
 
@@ -2330,6 +2439,7 @@ mod tests {
         let comment = app::Comment {
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2363,6 +2473,7 @@ mod tests {
         let comment = app::Comment {
             author: "hermes".to_string(),
             text: String::new(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2408,6 +2519,7 @@ mod tests {
         app.comments = vec![app::Comment {
             author: "hermes".to_string(),
             text: text.to_string(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
         }];
         app
     }

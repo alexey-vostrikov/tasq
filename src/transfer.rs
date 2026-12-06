@@ -249,7 +249,7 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         let mut sql = String::from(
             "SELECT id, parent_id, depth, seq, path, kind, title, description, description_locked,
                     status, priority, assigned_to, weight, estimated_hours, due_date, branch,
-                    source_ref, metadata, sort_order, archived_at, deleted_at,
+                    worktree, source_ref, metadata, sort_order, archived_at, deleted_at,
                     created_at, updated_at
              FROM nodes WHERE project_id = ?1",
         );
@@ -262,7 +262,7 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
             Ok({
                 // В дампе теги остаются отдельным полем: файл читают люди и чужие инструменты,
                 // и «теги лежат внутри metadata» — деталь хранения, а не формата обмена.
-                let raw_metadata: String = row.get(17)?;
+                let raw_metadata: String = row.get(18)?;
                 let (tags, metadata) = crate::node::split_metadata_value(
                     &serde_json::from_str(&raw_metadata).unwrap_or_default(),
                 );
@@ -283,14 +283,18 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
                 "estimated_hours": row.get::<_, Option<f64>>(13)?,
                 "due_date": row.get::<_, Option<String>>(14)?,
                 "branch": row.get::<_, Option<String>>(15)?,
-                "source_ref": row.get::<_, Option<String>>(16)?,
+                // `worktree` идёт сразу за веткой: в документе поле читают люди, и держать
+                // «где работа» рядом с «на какой ветке» — единственный порядок, который не
+                // приходится объяснять.
+                "worktree": row.get::<_, Option<String>>(16)?,
+                "source_ref": row.get::<_, Option<String>>(17)?,
                 "tags": tags,
                 "metadata": metadata,
-                "sort_order": row.get::<_, i64>(18)?,
-                "archived_at": row.get::<_, Option<String>>(19)?,
-                "deleted_at": row.get::<_, Option<String>>(20)?,
-                "created_at": row.get::<_, String>(21)?,
-                "updated_at": row.get::<_, String>(22)?,
+                "sort_order": row.get::<_, i64>(19)?,
+                "archived_at": row.get::<_, Option<String>>(20)?,
+                "deleted_at": row.get::<_, Option<String>>(21)?,
+                "created_at": row.get::<_, String>(22)?,
+                "updated_at": row.get::<_, String>(23)?,
                 })
             })
         })?;
@@ -564,6 +568,8 @@ struct PlanNode {
     estimated_hours: Option<f64>,
     due_date: Option<String>,
     branch: Option<String>,
+    /// Путь рабочего дерева; `None` — не задано (в документах до v14 поля нет вовсе).
+    worktree: Option<String>,
     source_ref: Option<String>,
     tags: String,
     metadata: String,
@@ -632,6 +638,7 @@ fn plan_nodes(payload: &Value) -> Result<Vec<PlanNode>> {
             estimated_hours: number(raw, "estimated_hours"),
             due_date: text(raw, "due_date"),
             branch: text(raw, "branch"),
+            worktree: text(raw, "worktree"),
             source_ref: text(raw, "source_ref"),
             tags: tags_field(raw, "tags"),
             metadata: metadata_field(raw, "metadata"),
@@ -849,10 +856,10 @@ pub fn import(
         tx.execute(
             "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                                 description_locked, status, priority, assigned_to, weight,
-                                estimated_hours, due_date, branch, source_ref, metadata,
+                                estimated_hours, due_date, branch, worktree, source_ref, metadata,
                                 sort_order, archived_at, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22)",
+                     ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 project.id,
                 parent_id,
@@ -870,6 +877,7 @@ pub fn import(
                 node.estimated_hours,
                 node.due_date,
                 node.branch,
+                node.worktree,
                 node.source_ref,
                 // Дамп приносит теги и metadata раздельно, база хранит их вместе.
                 crate::node::join_metadata(
