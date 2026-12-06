@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v14**.
+Версия схемы: **v15**.
 
 ## Таблицы
 
@@ -173,37 +173,6 @@ CREATE VIRTUAL TABLE nodes_fts USING fts5(
   title,
   description,
   content='nodes',
-  content_rowid='id',
-  tokenize='unicode61 remove_diacritics 2'
-)
-```
-
-### `notes`
-
-```sql
-CREATE TABLE notes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  node_id     INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
-  title       TEXT NOT NULL,
-  content     TEXT NOT NULL,
-  note_type   TEXT NOT NULL DEFAULT 'general'
-                CHECK (note_type IN ('general','decision','context','meeting',
-                                     'technical','blocker','progress','release')),
-  tags        TEXT NOT NULL DEFAULT '[]',
-  metadata    TEXT NOT NULL DEFAULT '{}',
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-)
-```
-
-### `notes_fts`
-
-```sql
-CREATE VIRTUAL TABLE notes_fts USING fts5(
-  title,
-  content,
-  content='notes',
   content_rowid='id',
   tokenize='unicode61 remove_diacritics 2'
 )
@@ -465,12 +434,6 @@ CREATE INDEX idx_nodes_parent         ON nodes(parent_id, sort_order)
 
 ```sql
 CREATE INDEX idx_nodes_project_status ON nodes(project_id, status)
-```
-
-### `idx_notes_entity`
-
-```sql
-CREATE INDEX idx_notes_entity ON notes(project_id, node_id)
 ```
 
 ### `idx_reserv_active`

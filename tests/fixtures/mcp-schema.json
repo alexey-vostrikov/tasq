@@ -622,141 +622,6 @@
     },
     "name": "node_update"
   },
-  "note_delete": {
-    "annotations": {
-      "destructiveHint": true,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": false,
-      "title": "note_delete"
-    },
-    "description": "Delete a note",
-    "inputSchema": {
-      "properties": {
-        "id": {
-          "description": "Note id",
-          "type": "integer"
-        },
-        "project": {
-          "description": "Project key; default: session",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "type": "object"
-    },
-    "name": "note_delete"
-  },
-  "note_list": {
-    "annotations": {
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true,
-      "title": "note_list"
-    },
-    "description": "Notes of the project, newest first",
-    "inputSchema": {
-      "properties": {
-        "limit": {
-          "description": "Max rows",
-          "type": "integer"
-        },
-        "note_type": {
-          "description": "Filter by type",
-          "type": "string"
-        },
-        "project": {
-          "description": "Project key; default: session",
-          "type": "string"
-        },
-        "ref": {
-          "description": "Filter by node",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "note_list"
-  },
-  "note_save": {
-    "annotations": {
-      "destructiveHint": false,
-      "idempotentHint": false,
-      "openWorldHint": false,
-      "readOnlyHint": false,
-      "title": "note_save"
-    },
-    "description": "Create or update a note: decision, context, meeting, blocker, release",
-    "inputSchema": {
-      "properties": {
-        "content": {
-          "description": "Note body",
-          "type": "string"
-        },
-        "id": {
-          "description": "Update this note",
-          "type": "integer"
-        },
-        "note_type": {
-          "enum": [
-            "general",
-            "decision",
-            "context",
-            "meeting",
-            "technical",
-            "blocker",
-            "progress",
-            "release"
-          ],
-          "type": "string"
-        },
-        "project": {
-          "description": "Project key; default: session",
-          "type": "string"
-        },
-        "ref": {
-          "description": "Attach to a node",
-          "type": "string"
-        },
-        "title": {
-          "description": "Note title",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "note_save"
-  },
-  "note_search": {
-    "annotations": {
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true,
-      "title": "note_search"
-    },
-    "description": "Search notes by keyword",
-    "inputSchema": {
-      "properties": {
-        "project": {
-          "description": "Project key; default: session",
-          "type": "string"
-        },
-        "query": {
-          "description": "Keyword",
-          "type": "string"
-        }
-      },
-      "required": [
-        "query"
-      ],
-      "type": "object"
-    },
-    "name": "note_search"
-  },
   "project_create": {
     "annotations": {
       "destructiveHint": false,
@@ -797,7 +662,7 @@
       "readOnlyHint": true,
       "title": "project_delete"
     },
-    "description": "Delete a project with all of its nodes, notes and history",
+    "description": "Delete a project with all of its nodes, comments and history",
     "inputSchema": {
       "properties": {
         "force": {
@@ -1454,7 +1319,7 @@
       "readOnlyHint": true,
       "title": "tasq_search"
     },
-    "description": "Full-text search across nodes and notes; without a project it searches every project",
+    "description": "Full-text search across nodes and comments; without a project it searches every project",
     "inputSchema": {
       "properties": {
         "project": {

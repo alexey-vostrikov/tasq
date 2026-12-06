@@ -240,8 +240,9 @@ fn the_rebuild_keeps_every_row_and_every_link() {
     assert_eq!(count("SELECT COUNT(*) FROM attempts"), 1);
     assert_eq!(count("SELECT COUNT(*) FROM reservations"), 1);
     assert_eq!(count("SELECT COUNT(*) FROM edges"), 1);
-    assert_eq!(count("SELECT COUNT(*) FROM comments"), 1);
-    assert_eq!(count("SELECT COUNT(*) FROM notes"), 1);
+    // Два комментария: исходный из фикстуры и заметка, переехавшая сюда схемой v15. Таблица
+    // `notes` в текущей схеме отсутствует, поэтому её строки считаются здесь же.
+    assert_eq!(count("SELECT COUNT(*) FROM comments"), 2);
     assert_eq!(
         count("SELECT COUNT(*) FROM activity_log"),
         5,

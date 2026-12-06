@@ -398,29 +398,14 @@ fn memory_commands_through_the_cli() {
     assert_eq!(run(&dir, &["add", "Эпик", "--desc", "зачем"]).0, 0);
     assert_eq!(run(&dir, &["add", "Задача", "--parent", "TASQ-1"]).0, 0);
 
-    // заметки
-    let (code, _, stderr) = run(
-        &dir,
-        &[
-            "note",
-            "save",
-            "--title",
-            "Выбрали WAL",
-            "--content",
-            "параллельные читатели",
-            "--type",
-            "decision",
-            "--node",
-            "TASQ-1.1",
-        ],
-    );
-    assert_eq!(code, 0, "{stderr}");
-    let (code, stdout, _) = run(&dir, &["note", "ls"]);
-    assert_eq!(code, 0);
-    assert!(stdout.contains("decision"), "{stdout}");
-    assert!(stdout.contains("Выбрали WAL"), "{stdout}");
+    // комментарии. Заметки ушли в схеме v15: подкоманды `note` нет, и её исчезновение —
+    // часть проверки, а не побочный эффект.
+    let (code, _, stderr) = run(&dir, &["note", "ls"]);
+    // clap на неизвестную подкоманду отвечает кодом 2, а не 1: код отказа библиотеки здесь
+    // ни при чём, команды нет вовсе.
+    assert_eq!(code, 2, "подкоманда note должна исчезнуть: {stderr}");
+    assert!(stderr.contains("unrecognized subcommand"), "{stderr}");
 
-    // комментарии
     let (code, _, stderr) = run(
         &dir,
         &["comment", "add", "TASQ-1.1", "начал", "--author", "agent-a"],
@@ -457,10 +442,11 @@ fn memory_commands_through_the_cli() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("2 node(s)"), "{stdout}");
 
-    // поиск, контекст, доска, время, пакетная правка
-    let (code, stdout, _) = run(&dir, &["find", "параллельные"]);
+    // поиск, контекст, доска, время, пакетная правка.
+    // Ищем по описанию узла: комментарий выше удалён, а `find` обязан отвечать и без него.
+    let (code, stdout, _) = run(&dir, &["find", "зачем"]);
     assert_eq!(code, 0);
-    assert!(stdout.contains("Выбрали WAL"), "{stdout}");
+    assert!(stdout.contains("Эпик"), "{stdout}");
 
     let (code, stdout, _) = run(&dir, &["ctx", "TASQ-1.1"]);
     assert_eq!(code, 0);

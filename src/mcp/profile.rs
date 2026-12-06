@@ -140,8 +140,6 @@ impl Profile {
                 "tasq_graph",
                 "comment_add",
                 "comment_list",
-                "note_list",
-                "note_search",
                 "activity_log",
                 "session_diff",
                 "tasq_history",
@@ -159,8 +157,6 @@ impl Profile {
                 "tasq_holdings",
                 "tasq_graph",
                 "comment_list",
-                "note_list",
-                "note_search",
                 "activity_log",
                 "session_diff",
                 "tasq_history",
@@ -239,10 +235,6 @@ pub const ALL_TOOLS: &[&str] = &[
     "comment_delete",
     "comment_update",
     // Заметки (4)
-    "note_save",
-    "note_list",
-    "note_search",
-    "note_delete",
     // Шаблоны (4)
     "template_save",
     "template_list",

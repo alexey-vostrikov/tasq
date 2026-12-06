@@ -1574,13 +1574,6 @@ fn draw_card(
         }
         lines.extend(rendered.lines);
     }
-    if !app.notes.is_empty() {
-        lines.push(Line::from(""));
-        lines.push(heading("заметки"));
-        for note in &app.notes {
-            block(note, theme.dim_style(), 2, &mut lines);
-        }
-    }
     if !app.comments.is_empty() {
         lines.push(Line::from(""));
         lines.push(heading("комментарии"));

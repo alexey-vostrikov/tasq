@@ -230,20 +230,20 @@ fn lease_release_archive_and_memory_round_trip() {
             json!({ "ref": "TASQ-1", "include_deleted": true }),
         ),
         call(11, "comment_delete", json!({ "id": 1, "restore": true })),
-        // 12..15: заметка с привязкой к узлу
+        // 12..15: комментарий как носитель решения (заметок нет с v15) и правка текста
         call(
             12,
-            "note_save",
-            json!({ "title": "Решение", "content": "включаем WAL", "ref": "TASQ-1",
-                    "note_type": "decision" }),
+            "comment_add",
+            json!({ "ref": "TASQ-1", "content": "[decision] включаем WAL" }),
         ),
+        call(13, "comment_list", json!({ "ref": "TASQ-1" })),
+        call(14, "tasq_search", json!({ "query": "WAL" })),
+        // id 2 — только что добавленный: у id 1 своя судьба выше (удалён и восстановлен).
         call(
-            13,
-            "note_list",
-            json!({ "ref": "TASQ-1", "note_type": "decision" }),
+            15,
+            "comment_update",
+            json!({ "id": 2, "content": "[decision] включаем WAL и сброс" }),
         ),
-        call(14, "note_search", json!({ "query": "WAL" })),
-        call(15, "note_delete", json!({ "id": 1 })),
         // 16: выпуск аренды
         call(
             16,
@@ -293,11 +293,27 @@ fn lease_release_archive_and_memory_round_trip() {
     let listed = check(&responses[10], "comment_list");
     assert!(listed.is_array(), "{listed}");
 
-    let notes = check(&responses[13], "note_list");
-    assert_eq!(notes.as_array().map(Vec::len), Some(1), "{notes}");
+    let comments = check(&responses[13], "comment_list");
+    assert_eq!(
+        comments.as_array().map(Vec::len),
+        Some(2),
+        "первый комментарий добавлен выше, второй — здесь: {comments}"
+    );
 
-    let found = check(&responses[14], "note_search");
-    assert!(!found.as_array().expect("array").is_empty(), "{found}");
+    let found = check(&responses[14], "tasq_search");
+    assert!(
+        !found["hits"].as_array().expect("hits").is_empty(),
+        "{found}"
+    );
+
+    let edited = check(&responses[15], "comment_update");
+    assert!(
+        edited["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("сброс"),
+        "{edited}"
+    );
 
     // Аренда снята: узел больше не в работе.
     let released = check(&responses[16], "tasq_release");

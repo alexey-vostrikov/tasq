@@ -97,15 +97,13 @@ fn seed_references(dir: &std::path::Path) {
         run(
             dir,
             &[
-                "note",
-                "save",
-                "--title",
-                "Решение",
-                "--content",
-                "разобрать SRC-1.1",
+                "comment",
+                "add",
+                "SRC-2",
+                "[decision] разобрать SRC-1.1",
                 "--project",
                 "SRC",
-            ]
+            ],
         )
         .0,
         0
@@ -163,12 +161,8 @@ fn references_are_rewritten_across_the_base() {
         "описание соседа обязано обновиться: {report}"
     );
     assert!(
-        report["references"]["comments"].as_u64().unwrap_or(0) >= 1,
-        "комментарий обязан обновиться: {report}"
-    );
-    assert!(
-        report["references"]["notes"].as_u64().unwrap_or(0) >= 1,
-        "заметка обязана обновиться: {report}"
+        report["references"]["comments"].as_u64().unwrap_or(0) >= 2,
+        "комментарий и переехавшее решение обязаны обновиться: {report}"
     );
 
     // Сосед остался в SRC и его текст ссылается на новый адрес.
@@ -201,17 +195,15 @@ fn references_are_rewritten_across_the_base() {
         "{texts:?}"
     );
 
-    // Заметка — тоже.
-    let notes = json(&dir, &["note", "ls", "--json", "--project", "SRC"]);
-    let contents: Vec<&str> = notes
-        .as_array()
-        .expect("array")
+    // Решение (бывшая заметка) — тоже: оно живёт комментарием у того же соседа.
+    let decisions: Vec<&str> = texts
         .iter()
-        .map(|row| row["content"].as_str().expect("content"))
+        .copied()
+        .filter(|text| text.contains("[decision]"))
         .collect();
     assert!(
-        contents.iter().any(|text| text.contains("DST-1.1")),
-        "{contents:?}"
+        decisions.iter().any(|text| text.contains("DST-1.1")),
+        "ссылка в решении не переписана: {texts:?}"
     );
 }
 

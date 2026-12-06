@@ -179,11 +179,6 @@ fn burnup_reports_a_future_deadline() {
 fn memory_commands_speak_plainly() {
     let dir = fixture("memory");
     json(&dir, &["add", "Эпик"]);
-    let note = json(&dir, &["note", "save", "--title", "Т", "--content", "C"]);
-    let note_id = note["id"].to_string();
-
-    let text = ok(&dir, &["note", "rm", &note_id]);
-    assert!(text.contains("removed note #"), "{text}");
 
     let comment = json(&dir, &["comment", "add", "TASQ-1", "замечание"]);
     let comment_id = comment["id"].to_string();

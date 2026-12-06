@@ -253,7 +253,7 @@ tasq log [ОПЦИИ]
 | флаг | значение | по умолчанию | описание |
 | --- | --- | --- | --- |
 | `--limit` | `LIMIT` | `20` | How many records to show |
-| `--entity` | `ENTITY` | — | Only this entity: node, comment, note, template, batch, import |
+| `--entity` | `ENTITY` | — | Only this entity: node, comment, template, batch, import |
 | `--action` | `ACTION` | — | Only this action: create, update, transition, claim, release, ... |
 
 ## `history`
@@ -418,60 +418,6 @@ tasq next [ОПЦИИ]
 | `--limit` | `LIMIT` | `3` | How many candidates to show |
 | `--branch` | `NAME` | — | Only nodes of this branch; without a value — the current branch |
 
-## `note`
-
-Notes: decisions, context, meetings, blockers, releases
-
-```
-tasq note [ОПЦИИ]
-```
-
-### `save`
-
-Save a note: without --id it creates, with --id it updates
-
-```
-tasq save [ОПЦИИ]
-```
-
-| флаг | значение | по умолчанию | описание |
-| --- | --- | --- | --- |
-| `--title` | `TITLE` | — | Note title |
-| `--content` | `CONTENT` | — | Note body |
-| `--type` | `NOTE_TYPE` | — | Type: general \| decision \| context \| meeting \| technical \| blocker \| progress \| release |
-| `--node` | `REF` | — | Attach to a node |
-| `--id` | `ID` | — | Update this note instead of creating one |
-
-### `ls`
-
-List notes, newest first
-
-```
-tasq ls [ОПЦИИ]
-```
-
-| флаг | значение | по умолчанию | описание |
-| --- | --- | --- | --- |
-| `--type` | `NOTE_TYPE` | — |  |
-| `--node` | `REF` | — |  |
-| `--limit` | `LIMIT` | `50` |  |
-
-### `search`
-
-Search notes by keyword
-
-```
-tasq search [ОПЦИИ]
-```
-
-### `rm`
-
-Delete a note
-
-```
-tasq rm [ОПЦИИ]
-```
-
 ## `comment`
 
 Comments on a node: a chronological thread
@@ -598,7 +544,7 @@ tasq rm [ОПЦИИ]
 
 ## `find`
 
-Full-text search across nodes and notes
+Full-text search across nodes and comments
 
 ```
 tasq find [ОПЦИИ]
@@ -845,7 +791,7 @@ tasq delete [ОПЦИИ]
 
 ### `project`
 
-Delete a project with all of its nodes, notes and history
+Delete a project with all of its nodes, comments and history
 
 ```
 tasq project [ОПЦИИ]

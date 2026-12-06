@@ -10,7 +10,7 @@ use tasq::db;
 use tasq::node::{self, NewNode};
 use tasq::project::{self, Project};
 use tasq::transfer::{self, Mode};
-use tasq::{comment, edge, note, template};
+use tasq::{comment, edge, template};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -89,19 +89,9 @@ fn seeded(tag: &str) -> (Connection, Project) {
     )
     .expect("edge");
     comment::add(&mut conn, &project, &sub.dot_id, "нить", "agent-a").expect("comment");
-    note::save(
-        &mut conn,
-        &project,
-        note::SaveNote {
-            id: None,
-            title: Some("Решение"),
-            content: Some("WAL"),
-            note_type: Some("decision"),
-            node: Some(&epic.dot_id),
-            actor: None,
-        },
-    )
-    .expect("note");
+    // Второй комментарий — на эпике: в экспорте комментарии идут списком по узлам, и одного
+    // мало, чтобы отличить «текст доехал» от «доехал ровно один».
+    comment::add(&mut conn, &project, &epic.dot_id, "WAL", "agent-b").expect("comment");
     template::save(
         &mut conn,
         Some(&project),
@@ -131,8 +121,7 @@ fn export_is_deterministic_and_checksummed() {
     let summary = transfer::describe(&first);
     assert_eq!(summary["nodes"], 4, "эпик, задача, подзадача, второй эпик");
     assert_eq!(summary["edges"], 1);
-    assert_eq!(summary["comments"], 1);
-    assert_eq!(summary["notes"], 1);
+    assert_eq!(summary["comments"], 2);
     assert_eq!(summary["templates"], 1);
 }
 
@@ -153,8 +142,7 @@ fn round_trip_into_a_clean_database_keeps_everything() {
     assert_eq!(result.nodes_created, 4);
     assert!(result.checksum_verified);
     assert_eq!(result.edges, 1);
-    assert_eq!(result.comments, 1);
-    assert_eq!(result.notes, 1);
+    assert_eq!(result.comments, 2);
     assert_eq!(result.templates, 1);
 
     // Сверяем содержимое по существу
@@ -180,11 +168,11 @@ fn round_trip_into_a_clean_database_keeps_everything() {
     let comments = comment::list(&target, &target_project, "TASQ-1.1.1", false).expect("comments");
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].content, "нить");
-
-    let notes = note::list(&target, &target_project, &note::Filter::default()).expect("notes");
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].title, "Решение");
-    assert_eq!(notes[0].dot_id.as_deref(), Some("TASQ-1"));
+    // Комментарий эпика доехал отдельной записью: адреса в документе разные, и склеить их
+    // значило бы потерять привязку.
+    let on_epic = comment::list(&target, &target_project, "TASQ-1", false).expect("comments");
+    assert_eq!(on_epic.len(), 1);
+    assert_eq!(on_epic[0].content, "WAL");
 
     let templates = template::list(&target, &target_project).expect("templates");
     assert_eq!(templates.len(), 1);
@@ -331,6 +319,7 @@ fn saga_export_is_imported_with_mapping() {
     assert_eq!(result.nodes_created, 5, "эпик + 2 задачи + 2 подзадачи");
     assert_eq!(result.edges, 1, "вторая задача ждёт первую");
     assert_eq!(result.comments, 1);
+    // Заметка saga переехала в комментарий на той же задаче (схема v15).
     assert_eq!(result.notes, 1);
 
     let nodes = node::list(&conn, &project, &node::Filter::default()).expect("list");
@@ -365,10 +354,18 @@ fn saga_export_is_imported_with_mapping() {
     assert_eq!(links[0].from, by_title("Вторая задача").dot_id);
     assert_eq!(links[0].to, task.dot_id);
 
-    // Заметка привязана к импортированной задаче, а не потеряна
-    let notes = note::list(&conn, &project, &note::Filter::default()).expect("notes");
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].dot_id.as_deref(), Some(task.dot_id.as_str()));
+    // Заметка saga стала комментарием на той же задаче, а не потерялась
+    let on_task = comment::list(&conn, &project, &task.dot_id, false).expect("comments");
+    assert!(
+        on_task
+            .iter()
+            .any(|c| c.content.contains("saga") || c.content.contains("[")),
+        "заметка saga не стала комментарием: {:?}",
+        on_task
+            .iter()
+            .map(|c| c.content.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // saga_id сохранён для трассировки
     let metadata: String = conn

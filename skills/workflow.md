@@ -37,8 +37,9 @@ statement of the task (what was asked and by what sign it counts as done), and r
 tense leaves the next pass without a statement. The comment is written by the very call that closes the
 work; a separate `comment_add` afterwards gets forgotten and the node is already closed.
 
-A decision that affects the project goes to a note (`note add --type decision`), not to a comment: a
-note has a kind, and decisions are found by searching them.
+A decision that affects the project goes to a comment on the node it touches, opening with its kind:
+`[decision] …`, `[blocker] …`, `[meeting] …`. Notes as a separate entity are gone (schema v15): the
+kind lives in the prefix, so search still finds "the decision" without a second table.
 
 The outcome is not optional: `completed` — the work is done, `failed` — it did not work out, `released`
 — do not close, hand it back to whoever picks it up next (that is the default).
@@ -79,7 +80,7 @@ What goes where:
 | what | where |
 | --- | --- |
 | outcome of the work, checks, commits | comment (at closing) |
-| a decision that affects the project | note (`note add --type decision`) |
+| a decision that affects the project | comment on the node, prefixed `[decision]` |
 | what to hand to the next holder | `checkpoint` on `release` |
 | the statement of the task | description (`--desc`), not a journal |
 

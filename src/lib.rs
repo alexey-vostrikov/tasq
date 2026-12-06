@@ -24,7 +24,6 @@ pub mod mcp;
 pub mod meta;
 pub mod metrics;
 pub mod node;
-pub mod note;
 pub mod overview;
 pub mod project;
 pub mod refs;

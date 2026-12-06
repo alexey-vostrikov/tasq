@@ -82,6 +82,18 @@ fn counts(db: &Path) -> Vec<(String, i64)> {
     let conn = rusqlite::Connection::open(db).expect("open");
     tasq::transfer::DUMP_TABLES
         .iter()
+        // `notes` осталась в списке ради `restore` старых дампов, а в схеме v15 её нет:
+        // «сколько строк» у несуществующей таблицы не считается.
+        .filter(|table| {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("sqlite_master");
+            exists > 0
+        })
         .map(|table| {
             let count: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {

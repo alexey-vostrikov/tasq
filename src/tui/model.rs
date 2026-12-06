@@ -126,7 +126,6 @@ pub enum Intent {
     ChangeStatus,
     Create,
     Edit,
-    AddNote,
     AddComment,
     Search,
     Quit,
@@ -334,7 +333,6 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         K::Char('s') => Some(I::ChangeStatus),
         K::Char('a') => Some(I::Create),
         K::Char('e') => Some(I::Edit),
-        K::Char('n') => Some(I::AddNote),
         K::Char('m') => Some(I::AddComment),
         // Insert на доске вставляет задачу рядом с курсором: родитель берётся по самому узлу.
         K::Insert => Some(I::Insert),
@@ -720,13 +718,9 @@ impl State {
                 O::Act(intent)
             }
             I::Confirm | I::ApplyStatus => O::Ignored,
-            I::Claim
-            | I::Create
-            | I::Insert
-            | I::Edit
-            | I::AddNote
-            | I::AddComment
-            | I::RenewLease => O::Act(intent),
+            I::Claim | I::Create | I::Insert | I::Edit | I::AddComment | I::RenewLease => {
+                O::Act(intent)
+            }
         }
     }
 
@@ -845,7 +839,6 @@ mod tests {
             (K::Char('s'), I::ChangeStatus),
             (K::Char('a'), I::Create),
             (K::Char('e'), I::Edit),
-            (K::Char('n'), I::AddNote),
             (K::Char('m'), I::AddComment),
             (K::Char('/'), I::Search),
             (K::Char('q'), I::Quit),
@@ -1207,7 +1200,7 @@ mod tests {
         state.statuses = vec!["todo".to_string(), "in_progress".to_string()];
         assert_eq!(state.apply(I::ChangeStatus), Outcome::Redraw);
         assert_eq!(state.mode, Mode::Status);
-        for intent in [I::Claim, I::Create, I::Edit, I::AddNote, I::AddComment] {
+        for intent in [I::Claim, I::Create, I::Edit, I::AddComment] {
             let mut state = State::new(vec![1]);
             assert_eq!(
                 state.apply(intent),

@@ -430,18 +430,17 @@ fn deletion_takes_the_content_with_it() {
         .0,
         0
     );
+    // Заметку заменил комментарий: повод записи теперь префиксом текста (схема v15).
     assert_eq!(
         run(
             &dir,
             &[
                 "--project",
                 "PRJ",
-                "note",
-                "save",
-                "--title",
-                "N",
-                "--content",
-                "c"
+                "comment",
+                "add",
+                "PRJ-1",
+                "[decision] N"
             ]
         )
         .0,

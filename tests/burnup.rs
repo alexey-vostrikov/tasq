@@ -179,29 +179,31 @@ fn search_is_case_insensitive_for_cyrillic_in_both_paths() {
     );
 }
 
+/// Поиск по кириллице без учёта регистра — на комментариях.
+///
+/// Раньше проверка стояла на заметках; таблица ушла в v15, и вопрос «находит ли поиск кириллицу
+/// в разном регистре» остался тем же, только носитель текста теперь комментарий.
 #[test]
-fn note_search_is_case_insensitive_for_cyrillic() {
-    let (mut conn, project) = fixture("unicodenote");
-    tasq::note::save(
+fn comment_search_is_case_insensitive_for_cyrillic() {
+    let (mut conn, project) = fixture("unicodecomment");
+    let node = add(&mut conn, &project, None, "узел с решением");
+    tasq::comment::add(
         &mut conn,
         &project,
-        tasq::note::SaveNote {
-            id: None,
-            title: Some("Решение по WAL"),
-            content: Some("Включаем WAL для Параллельных читателей"),
-            note_type: Some("decision"),
-            node: None,
-            actor: None,
-        },
+        &node.dot_id,
+        "Включаем WAL для Параллельных читателей",
+        "test",
     )
-    .expect("note");
+    .expect("comment");
 
-    let found = tasq::note::search(&conn, &project, "параллельных").expect("search");
+    let found = overview::search(&conn, &project, "параллельных").expect("search");
     assert_eq!(
-        found.len(),
+        found.hits.len(),
         1,
-        "поиск заметок по кириллице без учёта регистра"
+        "поиск комментариев по кириллице без учёта регистра: {:?}",
+        found.hits
     );
+    assert_eq!(found.hits[0].entity, "comment");
 }
 
 // ---------------------------------------------------------------- burn-up

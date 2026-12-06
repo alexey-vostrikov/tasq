@@ -161,8 +161,6 @@ fn board_toggle_keys_are_bound_and_letters_stay_taken() {
         model::intent(model::Mode::Board, Key::Char('a')),
         Some(Intent::Create)
     );
-    assert_eq!(
-        model::intent(model::Mode::Board, Key::Char('n')),
-        Some(Intent::AddNote)
-    );
+    // `n` больше ничего не делает: заметок в v15 нет, а `m` — комментарий, он в карточке.
+    assert_eq!(model::intent(model::Mode::Board, Key::Char('n')), None);
 }

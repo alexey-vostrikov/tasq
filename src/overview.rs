@@ -50,7 +50,7 @@ impl Fallback {
 /// Одна поверхность, ответившая запасным путём.
 #[derive(Debug, Clone, Serialize)]
 pub struct Degraded {
-    /// `nodes`, `notes` или `comments`.
+    /// `nodes` или `comments`.
     pub surface: &'static str,
     pub reason: Fallback,
     /// Человеческая строка для stderr и для текстового вывода MCP.
@@ -177,11 +177,6 @@ fn search_in(conn: &Connection, project: Option<&Project>, query: &str) -> Resul
         fts_nodes(conn, project, &fts_query),
         &mut || like_nodes(conn, project, trimmed),
     )?);
-    outcome.hits.extend(surface(
-        "notes",
-        fts_notes(conn, project, &fts_query),
-        &mut || like_notes(conn, project, trimmed),
-    )?);
     // Комментарии — третья поверхность поиска, и на живой базе самая содержательная: обоснования
     // решений живут в них, а не в описаниях узлов (250 комментариев против нуля заметок). Без них
     // `find` отвечал «ничего не найдено» на вопрос, ответ на который в базе был.
@@ -234,43 +229,6 @@ fn fallback_note(surface: &str, reason: Fallback) -> String {
 /// проверяется одним условием в трёх местах.
 fn project_param(project: Option<&Project>) -> i64 {
     project.map(|project| project.id).unwrap_or(-1)
-}
-
-fn like_notes(conn: &Connection, project: Option<&Project>, query: &str) -> Result<Vec<Hit>> {
-    let words = query_words(query);
-    if words.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut sql = String::from(
-        "SELECT nt.title, nt.content, x.path, p.key FROM notes nt
-         JOIN projects p ON p.id = nt.project_id
-         LEFT JOIN nodes x ON x.id = nt.node_id
-         WHERE (? < 0 OR nt.project_id = ?)",
-    );
-    let param = Value::Integer(project_param(project));
-    let mut values: Vec<Value> = vec![param.clone(), param];
-    for word in &words {
-        sql.push_str(
-            " AND (instr(uni_lower(nt.title), ?) > 0 OR instr(uni_lower(nt.content), ?) > 0)",
-        );
-        values.push(Value::Text(word.clone()));
-        values.push(Value::Text(word.clone()));
-    }
-    sql.push_str(" ORDER BY nt.created_at DESC LIMIT 50");
-
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(values.iter()), |row| {
-        let node_path: Option<String> = row.get(2)?;
-        let content: String = row.get(1)?;
-        let key: String = row.get(3)?;
-        Ok(Hit {
-            entity: "note".to_string(),
-            dot_id: node_path.map(|path| format!("{key}-{path}")),
-            title: row.get(0)?,
-            snippet: first_line(&content),
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 fn first_line(text: &str) -> String {
@@ -328,30 +286,6 @@ fn fts_nodes(conn: &Connection, project: Option<&Project>, query: &str) -> Resul
             dot_id: Some(format!("{key}-{path}")),
             title: row.get(1)?,
             snippet: row.get(2)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-fn fts_notes(conn: &Connection, project: Option<&Project>, query: &str) -> Result<Vec<Hit>> {
-    let mut stmt = conn.prepare(
-        "SELECT nt.title, snippet(notes_fts, -1, '', '', '…', 12), x.path, p.key
-         FROM notes_fts f
-         JOIN notes nt ON nt.id = f.rowid
-         JOIN projects p ON p.id = nt.project_id
-         LEFT JOIN nodes x ON x.id = nt.node_id
-         WHERE notes_fts MATCH ?1 AND (?2 < 0 OR nt.project_id = ?2)
-         ORDER BY rank
-         LIMIT 50",
-    )?;
-    let rows = stmt.query_map(params![query, project_param(project)], |row| {
-        let node_path: Option<String> = row.get(2)?;
-        let key: String = row.get(3)?;
-        Ok(Hit {
-            entity: "note".to_string(),
-            dot_id: node_path.map(|path| format!("{key}-{path}")),
-            title: row.get(0)?,
-            snippet: row.get(1)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

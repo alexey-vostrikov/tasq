@@ -1880,6 +1880,7 @@ pub struct MoveReport {
 pub struct ReferenceReport {
     pub nodes: usize,
     pub comments: usize,
+    /// Заметок нет с схемы v15: поле осталось ради старых JSON-потребителей и всегда ноль.
     pub notes: usize,
 }
 
@@ -2154,34 +2155,8 @@ fn rewrite_references(
         }
     }
 
-    // 3. Заметки: привязанные к неархивным узлам и свободные. Заметка проекта — тоже текст,
-    // который читают, и ссылка в ней стареет так же.
-    let notes: Vec<(i64, String, String)> = {
-        let mut stmt = tx.prepare(
-            "SELECT nt.id, nt.title, nt.content FROM notes nt
-             LEFT JOIN nodes n ON n.id = nt.node_id
-             WHERE (nt.node_id IS NULL OR n.archived_at IS NULL)
-               AND (nt.title LIKE ?1 OR nt.content LIKE ?1)",
-        )?;
-        stmt.query_map(params![format!("%{previous}%")], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    for (id, title, content) in notes {
-        let new_title = crate::refs::rewrite(&title, previous, current);
-        let new_content = crate::refs::rewrite(&content, previous, current);
-        if new_title.is_none() && new_content.is_none() {
-            continue;
-        }
-        tx.execute(
-            "UPDATE notes SET title = COALESCE(?1, title), content = COALESCE(?2, content),
-                              updated_at = ?3
-             WHERE id = ?4",
-            params![new_title, new_content, now_iso(), id],
-        )?;
-        report.notes += 1;
-    }
+    // 3. Заметок больше нет: схема v15 перенесла их в `comments`, и ссылки в них переписаны
+    // выше тем же проходом. Отдельного шага здесь не остаётся.
 
     Ok(report)
 }

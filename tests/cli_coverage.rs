@@ -94,8 +94,6 @@ fn empty_project_answers_with_hints() {
         (vec!["ls"], "no nodes"),
         (vec!["dep", "ls"], "no links"),
         (vec!["next"], "nothing to pick up"),
-        (vec!["note", "ls"], "no notes"),
-        (vec!["note", "search", "нет"], "nothing found"),
         (vec!["find", "нет"], "nothing found"),
         (vec!["template", "ls"], "no templates"),
         (vec!["time"], "no tracked work"),
@@ -109,9 +107,6 @@ fn empty_project_answers_with_hints() {
     }
 
     // Удаление того, чего нет, — доменный отказ с кодом 1, а не тихий успех.
-    let (code, _, stderr) = run(&dir, &["note", "rm", "999"]);
-    assert_eq!(code, 1);
-    assert!(stderr.contains("INVALID_VALUE"), "{stderr}");
     let (code, _, stderr) = run(&dir, &["template", "rm", "nope"]);
     assert_eq!(code, 1);
     assert!(stderr.contains("INVALID_VALUE"), "{stderr}");

@@ -378,8 +378,12 @@ fn dangling_saga_references_are_skipped() {
         transfer::import_saga(&mut conn, &project, &document, Mode::Merge, "-").expect("import");
     // Зависимость на несуществующий id не создаёт рёбер.
     assert_eq!(report.edges, 0, "{report:?}");
-    // Заметка без узла сохраняется: она принадлежит проекту, а не сущности.
-    assert_eq!(report.notes, 2, "{report:?}");
+    // Обе заметки не нашли сущности: ключи фикстуры (`entity_type`/`entity_id`) — не те, по
+    // которым saga связывает заметку (`related_entity_type`/`_original_related_entity_id`).
+    // Раньше такие заметки падали в таблицу без узла; в схеме v15 комментировать нечего, и обе
+    // названы числом — потеря не молчит.
+    assert_eq!(report.notes, 0, "{report:?}");
+    assert_eq!(report.notes_without_node, 2, "{report:?}");
 }
 
 /// Задача, которая по файлу ждёт саму себя, — порча данных: отказ с кодом, а не

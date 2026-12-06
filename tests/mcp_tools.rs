@@ -358,7 +358,7 @@ fn edge_tools() {
 }
 
 #[test]
-fn comment_and_note_tools() {
+fn comment_tools() {
     let dir = temp_dir("notes");
     cli(&dir, &["init", "--key", "TASQ"]);
     cli(&dir, &["add", "Эпик"]);
@@ -372,27 +372,31 @@ fn comment_and_note_tools() {
             ),
             ("comment_list", json!({"ref": "TASQ-1"})),
             (
-                "note_save",
-                json!({"title": "Решение", "content": "включаем WAL",
-                                 "note_type": "decision", "ref": "TASQ-1"}),
+                // Решение — комментарий с поводом в префиксе: заметок нет с схемы v15.
+                "comment_add",
+                json!({"ref": "TASQ-1", "content": "[decision] включаем WAL"}),
             ),
-            ("note_list", json!({"ref": "TASQ-1"})),
-            ("note_search", json!({"query": "WAL"})),
+            ("comment_list", json!({"ref": "TASQ-1"})),
+            ("tasq_search", json!({"query": "WAL"})),
         ],
     );
 
     let comment_id = out[0]["id"].as_i64().expect("comment id");
     assert_eq!(out[0]["content"], json!("первый"));
     assert_eq!(out[1].as_array().map(Vec::len), Some(1));
-    let note_id = out[2]["id"].as_i64().expect("note id");
-    assert_eq!(out[2]["note_type"], json!("decision"));
-    assert_eq!(out[3].as_array().map(Vec::len), Some(1));
+    let decision_id = out[2]["id"].as_i64().expect("comment id");
     assert!(
-        out[4]
-            .as_array()
-            .map(|list| !list.is_empty())
-            .unwrap_or(false),
-        "поиск нашёл заметку: {:?}",
+        out[2]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("[decision]"),
+        "{:?}",
+        out[2]
+    );
+    assert_eq!(out[3].as_array().map(Vec::len), Some(2));
+    assert!(
+        !out[4]["hits"].as_array().expect("hits").is_empty(),
+        "поиск нашёл решение: {:?}",
         out[4]
     );
 
@@ -407,17 +411,20 @@ fn comment_and_note_tools() {
                 "comment_list",
                 json!({"ref": "TASQ-1", "include_deleted": true}),
             ),
-            ("note_delete", json!({"id": note_id})),
+            (
+                "comment_delete",
+                json!({"id": decision_id, "reason": "уже решено иначе"}),
+            ),
         ],
     );
     assert_eq!(out[0]["is_deleted"], json!(true));
     assert_eq!(out[0]["delete_reason"], json!("устарело"));
     assert_eq!(
         out[1].as_array().map(Vec::len),
-        Some(1),
+        Some(2),
         "удалённый виден по флагу"
     );
-    assert_eq!(out[2]["removed"], json!(true));
+    assert_eq!(out[2]["is_deleted"], json!(true));
 }
 
 #[test]

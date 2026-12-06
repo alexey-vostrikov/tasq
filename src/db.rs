@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, Result};
 
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 14;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 15;
 pub const DB_DIR: &str = ".tasq";
 pub const DB_FILE: &str = "tasq.db";
 
@@ -61,6 +61,11 @@ fn migrations() -> Vec<(i64, String)> {
     all.push((
         14,
         include_str!("../migrations/0014_worktree.sql").to_string(),
+    ));
+    // v15: заметки переезжают в комментарии, таблица `notes` уходит.
+    all.push((
+        15,
+        include_str!("../migrations/0015_notes_into_comments.sql").to_string(),
     ));
     all
 }

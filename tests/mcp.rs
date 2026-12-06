@@ -318,16 +318,7 @@ fn dashboard_and_search_answer_in_one_call() {
     assert_eq!(
         run(
             &dir,
-            &[
-                "note",
-                "save",
-                "--title",
-                "Решение",
-                "--content",
-                "WAL",
-                "--type",
-                "decision"
-            ]
+            &["comment", "add", "TASQ-1", "[decision] Решение: WAL"]
         )
         .0,
         0
@@ -749,7 +740,7 @@ fn the_core_profile_keeps_the_daily_tools_and_refuses_the_rest() {
             initialize(),
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
             json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                   "params": {"name": "note_save", "arguments": {"content": "нельзя"}}}),
+                   "params": {"name": "template_save", "arguments": {"name": "нельзя"}}}),
             json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                    "params": {"name": "node_list", "arguments": {}}}),
         ],
@@ -767,7 +758,7 @@ fn the_core_profile_keeps_the_daily_tools_and_refuses_the_rest() {
     for daily in ["node_list", "node_update", "tasq_claim", "comment_add"] {
         assert!(names.contains(&daily), "в ядре нет {daily}: {names:?}");
     }
-    assert!(!names.contains(&"note_save"), "{names:?}");
+    assert!(!names.contains(&"template_save"), "{names:?}");
 
     let refused = &responses[2];
     assert_eq!(refused["result"]["isError"], json!(true), "{refused}");

@@ -111,7 +111,6 @@ pub struct App {
     pub detail: String,
     /// Боковая панель: цепочка контекста, заметки и комментарии выбранного узла.
     pub context: Vec<String>,
-    pub notes: Vec<String>,
     pub comments: Vec<Comment>,
     /// Даты и рабочее дерево выбранного узла: доска их не отдаёт (см. `CardMeta`).
     pub meta: CardMeta,
@@ -186,7 +185,6 @@ impl App {
             shown: None,
             detail: String::new(),
             context: Vec::new(),
-            notes: Vec::new(),
             comments: Vec::new(),
             meta: CardMeta::default(),
             form_parent: None,
@@ -384,7 +382,7 @@ impl App {
     /// Читает содержимое карточки для узла под курсором.
     ///
     /// Три запроса на кадр, а не один сводный: цепочка, заметки и комментарии живут в разных
-    /// модулях библиотеки (`overview::context`, `note::list`, `comment::list`), и собирать их
+    /// модулях библиотеки (`overview::context` и `comment::list`), и собирать их
     /// одним SQL значило бы завести в интерфейсе второе правило о том, что считается контекстом.
     fn reload_card(
         &mut self,
@@ -392,7 +390,6 @@ impl App {
         project: &crate::project::Project,
     ) -> crate::Result<()> {
         self.context.clear();
-        self.notes.clear();
         self.comments.clear();
         self.detail.clear();
         let reference = self.selected().map(|row| row.dot_id.clone());
@@ -425,12 +422,6 @@ impl App {
             for entry in chain {
                 self.context
                     .push(format!("{} {}", entry.dot_id, entry.title));
-            }
-        }
-        if let Ok(notes) = crate::note::list(conn, project, &crate::note::Filter::default()) {
-            for note in notes.into_iter().take(5) {
-                self.notes
-                    .push(format!("{} {}", note.note_type, note.title));
             }
         }
         if let Ok(comments) = crate::comment::list(conn, project, &reference, false) {
@@ -1211,35 +1202,17 @@ impl App {
         match self.state.mode {
             Mode::Note => {
                 let spec = self.state.editing.clone().unwrap_or_default();
-                let (kind, reference) =
+                let (_kind, reference) =
                     spec.split_once('@')
                         .ok_or_else(|| crate::error::Error::InvalidValue {
                             field: "note".to_string(),
-                            value: "вид записи потерян".to_string(),
+                            value: "узел записи потерян".to_string(),
                         })?;
-                let text = text.trim();
-                if kind == "comment" {
-                    crate::comment::add(conn, project, reference, text, "tui")?;
-                } else {
-                    crate::note::save(
-                        conn,
-                        project,
-                        crate::note::SaveNote {
-                            title: Some(text),
-                            actor: Some("tui"),
-                            node: Some(reference),
-                            ..crate::note::SaveNote::default()
-                        },
-                    )?;
-                }
+                crate::comment::add(conn, project, reference, text.trim(), "tui")?;
                 self.state.mode = Mode::Board;
                 self.state.fields.clear();
                 self.state.editing = None;
-                return Ok(if kind == "comment" {
-                    "комментарий добавлен"
-                } else {
-                    "заметка добавлена"
-                });
+                return Ok("комментарий добавлен");
             }
             Mode::Form => {}
             _ => return Ok(""),
@@ -1502,10 +1475,6 @@ impl App {
                 }
                 return Outcome::Redraw;
             }
-            Intent::AddNote => {
-                self.open_note("note");
-                return Outcome::Redraw;
-            }
             Intent::AddComment => {
                 self.open_note("comment");
                 return Outcome::Redraw;
@@ -1653,7 +1622,7 @@ impl App {
             Intent::SearchRun | Intent::SearchOpen | Intent::ResultDown | Intent::ResultUp => {
                 Ok("")
             }
-            Intent::Create | Intent::Edit | Intent::AddNote | Intent::AddComment => Ok(""),
+            Intent::Create | Intent::Edit | Intent::AddComment => Ok(""),
             Intent::ChangeStatus | Intent::ChooseStatus(_) | Intent::ProjectOpen => Ok(""),
             _ => Ok(""),
         };
@@ -3868,16 +3837,18 @@ mod tests {
             app.comments
         );
 
-        app.perform(&mut conn, &project, Intent::AddNote);
+        // Заметок больше нет: `n` и `Mode::Note` для них убраны вместе с таблицей (схема v15).
+        // Второй комментарий идёт тем же путём, что и первый, — через `m`.
+        app.perform(&mut conn, &project, Intent::AddComment);
         for c in "решение".chars() {
             app.state.apply(model::Intent::Type(c));
         }
         app.perform(&mut conn, &project, Intent::SubmitForm);
-        assert_eq!(app.message.as_deref(), Some("заметка добавлена"));
-        let notes: i64 = conn
-            .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+        assert_eq!(app.message.as_deref(), Some("комментарий добавлен"));
+        let comments: i64 = conn
+            .query_row("SELECT COUNT(*) FROM comments", [], |row| row.get(0))
             .expect("count");
-        assert_eq!(notes, 1, "заметка не записана");
+        assert_eq!(comments, 2, "второй комментарий не записан");
     }
 
     /// Поиск находит узел ЧУЖОГО проекта и переключает на него доску.

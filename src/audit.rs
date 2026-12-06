@@ -64,8 +64,6 @@ pub struct Audit {
     pub empty_fields: Vec<FieldUse>,
     /// Заполненные поля — рядом, чтобы «пусто» читалось как факт, а не как забывчивость.
     pub used_fields: Vec<FieldUse>,
-    /// Заметок во всех проектах: отдельная таблица, у неё свой счётчик.
-    pub notes: i64,
 }
 
 /// Откуда поле берёт значение в обычном ходе работы.
@@ -225,7 +223,6 @@ pub fn report(db_path: &Path, since: &str) -> Result<Audit> {
             used_fields.push(row);
         }
     }
-    let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))?;
 
     // Доля считается разницей каталогов, а не суммой отдельных схем: в каталоге есть оболочка и
     // разделители, и «сумма схем» на полном профиле расходится с `tasq tokens` на несколько
@@ -249,7 +246,6 @@ pub fn report(db_path: &Path, since: &str) -> Result<Audit> {
         unused_tools,
         empty_fields,
         used_fields,
-        notes,
     })
 }
 

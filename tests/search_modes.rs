@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use tasq::db;
 use tasq::node::{self, NewNode};
 use tasq::project::{self, Project};
-use tasq::{edge, note, overview};
+use tasq::{comment, edge, overview};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -60,31 +60,28 @@ fn dot_of(hits: &[overview::Hit], entity: &str) -> Vec<String> {
         .collect()
 }
 
-/// Поиск находит и узел, и заметку; заметка приходит со ссылкой на узел.
+/// Поиск находит и узел, и комментарий; комментарий приходит со ссылкой на узел.
+///
+/// Заметок в схеме v15 нет — их место занял комментарий, и проверка та же: текст ищется в двух
+/// поверхностях сразу, а найденное называет узел.
 #[test]
-fn search_reaches_nodes_and_notes() {
+fn search_reaches_nodes_and_comments() {
     let (mut conn, project, _dir) = fixture("both");
     let node = add(&mut conn, &project, "Миграция на WAL");
-    note::save(
+    comment::add(
         &mut conn,
         &project,
-        note::SaveNote {
-            id: None,
-            node: Some(&node.dot_id),
-            title: Some("Решение про WAL"),
-            content: Some("включаем WAL и контрольные точки"),
-            note_type: Some("decision"),
-            actor: Some("-"),
-        },
+        &node.dot_id,
+        "включаем WAL и контрольные точки",
+        "-",
     )
-    .expect("note");
+    .expect("comment");
 
     let hits = overview::search(&conn, &project, "WAL").expect("search");
     assert!(dot_of(&hits, "node").contains(&node.dot_id), "{hits:?}");
-    let notes: Vec<&overview::Hit> = hits.iter().filter(|hit| hit.entity == "note").collect();
-    assert_eq!(notes.len(), 1, "{hits:?}");
-    assert_eq!(notes[0].dot_id.as_deref(), Some(node.dot_id.as_str()));
-    assert!(notes[0].title.contains("WAL"), "{:?}", notes[0].title);
+    let comments: Vec<&overview::Hit> = hits.iter().filter(|hit| hit.entity == "comment").collect();
+    assert_eq!(comments.len(), 1, "{hits:?}");
+    assert_eq!(comments[0].dot_id.as_deref(), Some(node.dot_id.as_str()));
 }
 
 /// Кавычка в запросе ломает выражение FTS: поиск обязан отступить к подстрокам
@@ -93,19 +90,14 @@ fn search_reaches_nodes_and_notes() {
 fn a_broken_fts_query_falls_back_to_substrings() {
     let (mut conn, project, _dir) = fixture("fallback");
     let node = add(&mut conn, &project, "Контрольная точка");
-    note::save(
+    comment::add(
         &mut conn,
         &project,
-        note::SaveNote {
-            id: None,
-            node: Some(&node.dot_id),
-            title: Some("Заметка о точке"),
-            content: Some("проверяем контрольная точка в деле"),
-            note_type: None,
-            actor: Some("-"),
-        },
+        &node.dot_id,
+        "проверяем контрольная точка в деле",
+        "-",
     )
-    .expect("note");
+    .expect("comment");
 
     // Незакрытая кавычка: FTS5 такое выражение не разбирает.
     let hits = overview::search(&conn, &project, "\"контрольная").expect("search");
@@ -114,9 +106,9 @@ fn a_broken_fts_query_falls_back_to_substrings() {
         "узел найден сравнением подстрок: {hits:?}"
     );
     assert_eq!(
-        hits.iter().filter(|hit| hit.entity == "note").count(),
+        hits.iter().filter(|hit| hit.entity == "comment").count(),
         1,
-        "заметка тоже: {hits:?}"
+        "комментарий тоже: {hits:?}"
     );
 }
 

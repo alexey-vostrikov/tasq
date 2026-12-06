@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::project::Project;
 use crate::status::{Kind, Status};
-use crate::{comment, edge, lease, node, note, overview, template, transfer};
+use crate::{comment, edge, lease, node, overview, template, transfer};
 
 /// Контекст вызова: открытая база, выбранный проект и каталог для файловых операций.
 ///
@@ -993,49 +993,6 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
         }
 
         // ------------------------------------------------ заметки
-        "note_save" => {
-            let project = ctx.project(args)?;
-            let saved = note::save(
-                &mut ctx.conn,
-                &project,
-                note::SaveNote {
-                    id: arg_i64(args, "id"),
-                    title: arg_str(args, "title"),
-                    content: arg_str(args, "content"),
-                    note_type: arg_str(args, "note_type"),
-                    node: arg_str(args, "ref"),
-                    actor: Some(&arg_holder(args)),
-                },
-            )?;
-            Ok(text(&saved))
-        }
-        "note_list" => {
-            let project = ctx.project(args)?;
-            let notes = note::list(
-                &ctx.conn,
-                &project,
-                &note::Filter {
-                    note_type: arg_str(args, "note_type"),
-                    node: arg_str(args, "ref"),
-                    limit: arg_i64(args, "limit"),
-                },
-            )?;
-            Ok(text(&notes))
-        }
-        "note_search" => {
-            let project = ctx.project(args)?;
-            let notes = note::search(&ctx.conn, &project, req_str(args, "query")?)?;
-            Ok(text(&notes))
-        }
-        "note_delete" => {
-            let project = ctx.project(args)?;
-            let id = arg_i64(args, "id").ok_or_else(|| Error::InvalidValue {
-                field: "id".to_string(),
-                value: "required".to_string(),
-            })?;
-            note::delete(&mut ctx.conn, &project, id, &arg_holder(args))?;
-            Ok(text(&json!({"removed": true})))
-        }
 
         // ------------------------------------------------ шаблоны
         "template_save" => {

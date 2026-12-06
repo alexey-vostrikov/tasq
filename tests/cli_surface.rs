@@ -463,44 +463,11 @@ fn dependency_and_overview_commands_answer_json() {
 }
 
 #[test]
-fn note_comment_template_commands_answer_json() {
+fn comment_and_template_commands_answer_json() {
     let dir = fixture("memory");
     json(&dir, &["add", "Эпик"]);
 
-    let note = json(
-        &dir,
-        &[
-            "note",
-            "save",
-            "--title",
-            "Решение",
-            "--content",
-            "включаем WAL",
-            "--type",
-            "decision",
-            "--node",
-            "TASQ-1",
-        ],
-    );
-    let note_id = note["id"].to_string();
-    json(&dir, &["note", "ls"]);
-    json(&dir, &["note", "ls", "--type", "decision"]);
-    json(&dir, &["note", "search", "WAL"]);
-    json(
-        &dir,
-        &[
-            "note",
-            "save",
-            "--id",
-            &note_id,
-            "--title",
-            "Решение (уточнено)",
-            "--content",
-            "включаем WAL и сброс по времени",
-        ],
-    );
-    json(&dir, &["note", "rm", &note_id]);
-
+    // Заметок нет с v15: проверяется, что каждая оставшаяся команда памяти отвечает JSON.
     let comment = json(
         &dir,
         &["comment", "add", "TASQ-1", "первый", "--author", "agent-a"],
@@ -549,9 +516,6 @@ fn note_comment_template_commands_answer_json() {
 
     // Человекочитаемые ветки.
     for args in [
-        vec!["note", "save", "--title", "Т", "--content", "C"],
-        vec!["note", "ls"],
-        vec!["note", "search", "C"],
         vec!["comment", "add", "TASQ-1", "второй"],
         vec!["comment", "ls", "TASQ-1"],
         vec!["template", "save", "basic", "--tree", tree],

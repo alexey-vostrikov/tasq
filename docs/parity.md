@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 48. Доступно с экрана: 18 (38 %). Недоступно с причиной: 30.
+Операций в каталоге: 44. Доступно с экрана: 17 (39 %). Недоступно с причиной: 27.
 
 ## Операции
 
@@ -22,10 +22,6 @@
 | `node_reorder` | — | full | нет: порядок соседей с экрана не меняется; план TASQDEV-33.3 |
 | `node_restore` | `restore` | full | нет: удалённые узлы на доске не видны (нет показа удалённых); план TASQDEV-33.13 |
 | `node_update` | `set` | full, core, agent | доска: s, e |
-| `note_delete` | `note rm` | full | нет: заметки уходят целиком; TASQDEV-34.1 |
-| `note_list` | `note ls` | full, agent, read-only | нет: заметки уходят целиком; TASQDEV-34.1 |
-| `note_save` | `note save` | full | карточка: n |
-| `note_search` | `note search` | full, agent, read-only | нет: заметки уходят целиком; TASQDEV-34.1 |
 | `project_create` | `create project` | full, migration | нет: разовая операция с выводом, который надо читать; CLI по замыслу (docs/tui.md, «Чего в первой версии нет») |
 | `project_delete` | `delete project` | full | нет: опасная разовая операция, требует `--force`; CLI по замыслу |
 | `project_list` | `list projects` | full, agent, read-only, migration | панель проектов |

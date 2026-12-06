@@ -55,7 +55,6 @@ fn generated_reference_covers_every_command_and_tool() {
         "holders",
         "dep",
         "next",
-        "note",
         "comment",
         "template",
         "find",

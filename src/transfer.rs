@@ -59,7 +59,12 @@ pub struct Imported {
     pub nodes_skipped: usize,
     pub edges: usize,
     pub comments: usize,
+    /// Заметок старого документа, переехавших в комментарии.
     pub notes: usize,
+    /// Заметок без узла: переносить некуда, комментарий без узла невозможен. Число называется
+    /// вслух — иначе потеря выглядела бы как «всё импортировалось».
+    #[serde(default)]
+    pub notes_without_node: usize,
     pub templates: usize,
     /// Строк истории перенесено, и откуда они взяты.
     ///
@@ -122,11 +127,28 @@ pub const DUMP_TABLES: &[&str] = &[
     "reservations",
     "edges",
     "comments",
+    // `notes` из дампов до v15: таблицы больше нет, и `restore` назовёт это потерей строк,
+    // а не проглотит молча. Из списка не убирать, пока в обращении есть старые дампы.
     "notes",
     "templates",
     "activity_log",
     "burn_snapshots",
 ];
+
+/// Есть ли таблица в схеме этого файла.
+///
+/// Нужен дампу: список таблиц один на все версии схемы, а таблица, удалённая миграцией, не
+/// должна ронять выгрузку (`no such table: notes`).
+fn table_exists(conn: &rusqlite::Connection, table: &str) -> Result<bool> {
+    // `COUNT(*)` вместо `SELECT 1 ... .optional()`: строка есть всегда, поэтому не нужен
+    // `OptionalExtension`, а вопрос «есть ли» остаётся тем же.
+    let found: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(found > 0)
+}
 
 /// Дамп ВСЕЙ базы: все проекты и все таблицы, с версией схемы и контрольной суммой.
 ///
@@ -150,6 +172,13 @@ pub fn dump(conn: &Connection) -> Result<Value> {
         // Две таблицы читаются через объединение с архивом: вынесенные строки — часть состояния
         // базы, и дамп без них потерял бы историю молча. Именно молча: файл бы выгрузился,
         // загрузился и «работал», просто без прошлого года.
+        // Таблицы может не быть в текущей схеме: `notes` ушла в v15, а список намеренно
+        // держит её имя ради обратной стороны — `restore` старого дампа обязан назвать потерю
+        // строк, а не проглотить её. Здесь же пустая таблица означает «в этой схеме её нет»,
+        // и дамп просто не содержит её ключа.
+        if !table_exists(conn, table)? {
+            continue;
+        }
         let source: String = match *table {
             "node_status_history" => format!("({})", crate::archive::history_source(conn)),
             "activity_log" => format!("({})", crate::archive::log_source(conn)),
@@ -347,29 +376,6 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
 
-    let notes: Vec<Value> = {
-        let mut stmt = conn.prepare(
-            "SELECT x.path, n.title, n.content, n.note_type, n.tags, n.metadata,
-                    n.created_at, n.updated_at
-             FROM notes n LEFT JOIN nodes x ON x.id = n.node_id
-             WHERE n.project_id = ?1
-             ORDER BY n.created_at, n.id",
-        )?;
-        stmt.query_map(params![project.id], |row| {
-            Ok(json!({
-                "node": row.get::<_, Option<String>>(0)?,
-                "title": row.get::<_, String>(1)?,
-                "content": row.get::<_, String>(2)?,
-                "note_type": row.get::<_, String>(3)?,
-                "tags": row.get::<_, String>(4)?,
-                "metadata": row.get::<_, String>(5)?,
-                "created_at": row.get::<_, String>(6)?,
-                "updated_at": row.get::<_, String>(7)?,
-            }))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
     let templates: Vec<Value> = {
         let mut stmt = conn.prepare(
             "SELECT name, description, tree, created_at, updated_at
@@ -444,7 +450,6 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         "nodes": nodes,
         "edges": edges,
         "comments": comments,
-        "notes": notes,
         "templates": templates,
         "snapshots": snapshots,
     });
@@ -811,10 +816,6 @@ pub fn import(
             params![project.id],
         )?;
         tx.execute(
-            "DELETE FROM notes WHERE project_id = ?1",
-            params![project.id],
-        )?;
-        tx.execute(
             "DELETE FROM templates WHERE project_id = ?1",
             params![project.id],
         )?;
@@ -989,23 +990,28 @@ pub fn import(
         comment_count += 1;
     }
 
+    // Заметки старого документа переезжают в комментарии: в схеме v15 таблицы `notes` больше
+    // нет, и «импорт прошёл» с молча потерянными решениями было бы хуже отказа. Тип заметки
+    // сохраняется префиксом — иначе `decision` и `meeting` стали бы неотличимы.
     let mut note_count = 0usize;
+    let mut notes_without_node = 0usize;
     for note in &notes {
-        let node_id = text(note, "node").and_then(|path| id_by_path.get(&path).copied());
+        let Some(node_id) = text(note, "node").and_then(|path| id_by_path.get(&path).copied())
+        else {
+            // Комментарий без узла невозможен: такому месту в трекере нет.
+            notes_without_node += 1;
+            continue;
+        };
+        let kind = text(note, "note_type").unwrap_or_else(|| "general".to_string());
+        let title = text(note, "title").unwrap_or_default();
+        let body = text(note, "content").unwrap_or_default();
         tx.execute(
-            "INSERT INTO notes (project_id, node_id, title, content, note_type, tags, metadata,
-                                created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO comments (node_id, author, content, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![
-                project.id,
                 node_id,
-                text(note, "title").unwrap_or_default(),
-                text(note, "content").unwrap_or_default(),
-                text(note, "note_type").unwrap_or_else(|| "general".to_string()),
-                tags_field(note, "tags"),
-                text(note, "metadata").unwrap_or_else(|| "{}".to_string()),
+                "import",
+                format!("[{kind}] {title}\n\n{body}"),
                 text(note, "created_at").unwrap_or_else(now_iso),
-                text(note, "updated_at").unwrap_or_else(now_iso),
             ],
         )?;
         note_count += 1;
@@ -1095,6 +1101,7 @@ pub fn import(
         edges: edge_count,
         comments: comment_count,
         notes: note_count,
+        notes_without_node,
         templates: template_count,
         history: Some(history_rows),
         checksum_verified: true,
@@ -1357,10 +1364,6 @@ pub fn import_saga(
             params![project.id],
         )?;
         tx.execute(
-            "DELETE FROM notes WHERE project_id = ?1",
-            params![project.id],
-        )?;
-        tx.execute(
             "DELETE FROM templates WHERE project_id = ?1",
             params![project.id],
         )?;
@@ -1470,7 +1473,9 @@ pub fn import_saga(
     }
 
     // Заметки saga ссылаются на сущности по числовым id: восстанавливаем связь по картам.
+    // В схему v15 они едут комментариями: таблицы `notes` больше нет.
     let mut note_count = 0usize;
+    let mut notes_without_node = 0usize;
     for note in document
         .get("notes")
         .and_then(Value::as_array)
@@ -1494,19 +1499,20 @@ pub fn import_saga(
                 .get(&entity_id.unwrap_or_default())
                 .and_then(|path| id_by_path.get(path).copied()),
         };
+        let Some(node_id) = node_id else {
+            notes_without_node += 1;
+            continue;
+        };
+        let kind = text(&note, "note_type").unwrap_or_else(|| "general".to_string());
+        let title = text(&note, "title").unwrap_or_default();
+        let body = text(&note, "content").unwrap_or_default();
         tx.execute(
-            "INSERT INTO notes (project_id, node_id, title, content, note_type, tags, metadata,
-                                created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            "INSERT INTO comments (node_id, author, content, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![
-                project.id,
                 node_id,
-                text(&note, "title").unwrap_or_default(),
-                text(&note, "content").unwrap_or_default(),
-                text(&note, "note_type").unwrap_or_else(|| "general".to_string()),
-                text(&note, "tags").unwrap_or_else(|| "[]".to_string()),
-                text(&note, "metadata").unwrap_or_else(|| "{}".to_string()),
-                now,
+                "import",
+                format!("[{kind}] {title}\n\n{body}"),
+                now
             ],
         )?;
         note_count += 1;
@@ -1544,6 +1550,7 @@ pub fn import_saga(
         edges: edge_count,
         comments: comment_count,
         notes: note_count,
+        notes_without_node,
         templates: 0,
         // Saga истории не несёт: ниже на каждый узел пишется одна запись `import`.
         history: Some(history_rows),
@@ -1572,6 +1579,17 @@ pub fn dry_run(conn: &Connection, project: &Project, document: &Value) -> Result
         nodes_created: plan.len() - skipped,
         nodes_skipped: skipped,
         edges: edges.len(),
+        // Заметки считаются по документу: предпросмотр обязан называть то, что станет комментариями.
+        notes_without_node: payload
+            .get("notes")
+            .and_then(serde_json::Value::as_array)
+            .map(|notes| {
+                notes
+                    .iter()
+                    .filter(|note| text(note, "node").is_none())
+                    .count()
+            })
+            .unwrap_or(0),
         comments: payload
             .get("comments")
             .and_then(Value::as_array)

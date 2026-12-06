@@ -81,6 +81,18 @@ fn db_counts(dir: &std::path::Path) -> Vec<(String, i64)> {
     let conn = Connection::open(dir.join(".tasq").join("tasq.db")).expect("open db");
     let mut counts = Vec::new();
     for table in tasq::transfer::DUMP_TABLES {
+        // Список один на все версии схемы: `notes` в нём осталась ради `restore` старых дампов,
+        // а в текущей схеме таблицы нет.
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                [table],
+                |row| row.get(0),
+            )
+            .expect("sqlite_master");
+        if exists == 0 {
+            continue;
+        }
         let count: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                 row.get(0)
@@ -107,11 +119,20 @@ fn the_dump_has_every_table_with_matching_counts() {
 
     let tables = document["tables"].as_object().expect("tables");
     for table in tasq::transfer::DUMP_TABLES {
+        // `notes` живёт в списке ради `restore` старых дампов (там она назовёт потерю), но в
+        // этой схеме таблицы нет — и дамп её не содержит.
+        if *table == "notes" {
+            assert!(
+                !tables.contains_key("notes"),
+                "таблицы notes нет в схеме v15, а ключ в дампе есть"
+            );
+            continue;
+        }
         assert!(tables.contains_key(*table), "в дампе нет таблицы {table}");
     }
-    // FTS-индексы в дамп не идут: они перестраиваются из nodes/notes.
+    // FTS-индексы в дамп не идут: они перестраиваются из nodes/comments.
     assert!(!tables.contains_key("nodes_fts"), "индекс попал в дамп");
-    assert!(!tables.contains_key("notes_fts"), "индекс попал в дамп");
+    assert!(!tables.contains_key("comments_fts"), "индекс попал в дамп");
     // Справочник статусов — часть схемы, а не данных: он создаётся миграцией и обязан
     // совпадать с `Status::all()`. В дампе он был бы попыткой наложить данные на схему.
     assert!(

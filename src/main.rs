@@ -23,9 +23,7 @@ use tasq::runtime;
 use tasq::session;
 use tasq::status::{Kind, Status};
 use tasq::tui;
-use tasq::{
-    activity, archive, budget, burnup, comment, db, history, note, overview, template, transfer,
-};
+use tasq::{activity, archive, budget, burnup, comment, db, history, overview, template, transfer};
 
 #[cfg(test)]
 #[path = "surface_checks.rs"]
@@ -347,7 +345,7 @@ enum Command {
         /// How many records to show
         #[arg(long, default_value_t = 20)]
         limit: i64,
-        /// Only this entity: node, comment, note, template, batch, import
+        /// Only this entity: node, comment, template, batch, import
         #[arg(long)]
         entity: Option<String>,
         /// Only this action: create, update, transition, claim, release, ...
@@ -463,11 +461,6 @@ enum Command {
         #[arg(long, value_name = "NAME", num_args = 0..=1)]
         branch: Option<Option<String>>,
     },
-    /// Notes: decisions, context, meetings, blockers, releases
-    Note {
-        #[command(subcommand)]
-        command: NoteCommand,
-    },
     /// Comments on a node: a chronological thread
     Comment {
         #[command(subcommand)]
@@ -478,7 +471,7 @@ enum Command {
         #[command(subcommand)]
         command: TemplateCommand,
     },
-    /// Full-text search across nodes and notes
+    /// Full-text search across nodes and comments
     Find {
         /// Query; supports FTS syntax (prefix `migr*`, phrases, OR)
         query: String,
@@ -714,7 +707,6 @@ impl Command {
             Command::Holders => "holders",
             Command::Dep { .. } => "dep",
             Command::Next { .. } => "next",
-            Command::Note { .. } => "note",
             Command::Comment { .. } => "comment",
             Command::Template { .. } => "template",
             Command::Find { .. } => "find",
@@ -787,7 +779,7 @@ enum UpdateWhat {
 /// Что удаляет команда `tasq delete`.
 #[derive(Subcommand)]
 enum DeleteWhat {
-    /// Delete a project with all of its nodes, notes and history
+    /// Delete a project with all of its nodes, comments and history
     Project {
         /// Project to delete (default: the --project value, else the first one)
         key: Option<String>,
@@ -795,41 +787,6 @@ enum DeleteWhat {
         #[arg(long)]
         force: bool,
     },
-}
-
-#[derive(Subcommand)]
-enum NoteCommand {
-    /// Save a note: without --id it creates, with --id it updates
-    Save {
-        /// Note title
-        #[arg(long)]
-        title: Option<String>,
-        /// Note body
-        #[arg(long)]
-        content: Option<String>,
-        /// Type: general | decision | context | meeting | technical | blocker | progress | release
-        #[arg(long = "type")]
-        note_type: Option<String>,
-        /// Attach to a node
-        #[arg(long, value_name = "REF")]
-        node: Option<String>,
-        /// Update this note instead of creating one
-        #[arg(long)]
-        id: Option<i64>,
-    },
-    /// List notes, newest first
-    Ls {
-        #[arg(long = "type")]
-        note_type: Option<String>,
-        #[arg(long, value_name = "REF")]
-        node: Option<String>,
-        #[arg(long, default_value_t = 50)]
-        limit: i64,
-    },
-    /// Search notes by keyword
-    Search { query: String },
-    /// Delete a note
-    Rm { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -1529,7 +1486,6 @@ fn print_audit(audit: &audit::Audit) {
             println!("  {:<18} {} of {}", field.field, field.filled, field.total);
         }
     }
-    println!("\nnotes: {}", audit.notes);
     println!(
         "\n«never used» is a question, not a verdict: a family may simply have no occasion yet."
     );
@@ -2546,14 +2502,13 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 }
                 println!(
                     "{} -> {}   {} node(s), {} re-kinded, references updated: {} node(s), \
-                     {} comment(s), {} note(s)",
+                     {} comment(s)",
                     report.previous_dot_id,
                     report.dot_id,
                     report.nodes,
                     report.rekinded,
                     report.references.nodes,
                     report.references.comments,
-                    report.references.notes
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -3093,109 +3048,6 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             }
             print_candidates(&next.candidates, &next.origin);
             Ok(ExitCode::SUCCESS)
-        }
-
-        Command::Note { command } => {
-            let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
-            match command {
-                NoteCommand::Save {
-                    title,
-                    content,
-                    note_type,
-                    node,
-                    id,
-                } => {
-                    let saved = note::save(
-                        &mut conn,
-                        &project,
-                        note::SaveNote {
-                            id: *id,
-                            title: title.as_deref(),
-                            content: content.as_deref(),
-                            note_type: note_type.as_deref(),
-                            node: node.as_deref(),
-                            actor: None,
-                        },
-                    )?;
-                    if cli.json {
-                        print_json(&saved);
-                    } else {
-                        println!("#{} {:<10} {}", saved.id, saved.note_type, saved.title);
-                        if let Some(dot) = &saved.dot_id {
-                            println!("   about {dot}");
-                        }
-                    }
-                    Ok(ExitCode::SUCCESS)
-                }
-                NoteCommand::Ls {
-                    note_type,
-                    node,
-                    limit,
-                } => {
-                    let notes = note::list(
-                        &conn,
-                        &project,
-                        &note::Filter {
-                            note_type: note_type.as_deref(),
-                            node: node.as_deref(),
-                            limit: Some(*limit),
-                        },
-                    )?;
-                    if cli.json {
-                        print_json(&notes);
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    if notes.is_empty() {
-                        println!("no notes");
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    for note in &notes {
-                        let about = note.dot_id.as_deref().unwrap_or("-");
-                        println!(
-                            "#{:<4} {:<10} {:<12} {}",
-                            note.id, note.note_type, about, note.title
-                        );
-                        let preview: String = note
-                            .content
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .chars()
-                            .take(70)
-                            .collect();
-                        if !preview.is_empty() {
-                            println!("      {preview}");
-                        }
-                    }
-                    Ok(ExitCode::SUCCESS)
-                }
-                NoteCommand::Search { query } => {
-                    let notes = note::search(&conn, &project, query)?;
-                    if cli.json {
-                        print_json(&notes);
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    if notes.is_empty() {
-                        println!("nothing found for {query:?}");
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    for note in &notes {
-                        println!("#{:<4} {:<10} {}", note.id, note.note_type, note.title);
-                    }
-                    Ok(ExitCode::SUCCESS)
-                }
-                NoteCommand::Rm { id } => {
-                    note::delete(&mut conn, &project, *id, "-")?;
-                    // В машиночитаемом режиме ответ обязателен: пустой stdout неотличим
-                    // от «команда ничего не сделала».
-                    if cli.json {
-                        print_json(&serde_json::json!({ "removed": true, "id": id }));
-                    } else {
-                        println!("removed note #{id}");
-                    }
-                    Ok(ExitCode::SUCCESS)
-                }
-            }
         }
 
         Command::Comment { command } => {
@@ -3833,6 +3685,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                         edges: 0,
                         comments: 0,
                         notes: 0,
+                        notes_without_node: 0,
                         templates: 0,
                         // Saga истории не несёт — будет по одной записи `import` на узел.
                         history: Some(nodes),

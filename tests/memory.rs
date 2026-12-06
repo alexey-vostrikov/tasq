@@ -9,7 +9,7 @@ use tasq::db;
 use tasq::node::{self, NewNode};
 use tasq::project::{self, Project};
 use tasq::status::Status;
-use tasq::{comment, lease, note, overview, template};
+use tasq::{comment, lease, overview, template};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -49,103 +49,6 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
         },
     )
     .expect("node")
-}
-
-#[test]
-fn notes_cover_all_eight_types() {
-    let (mut conn, project) = fixture("notes");
-    for kind in [
-        "general",
-        "decision",
-        "context",
-        "meeting",
-        "technical",
-        "blocker",
-        "progress",
-        "release",
-    ] {
-        let saved = note::save(
-            &mut conn,
-            &project,
-            note::SaveNote {
-                id: None,
-                title: Some(&format!("{kind} note")),
-                content: Some("body"),
-                note_type: Some(kind),
-                node: None,
-                actor: Some("agent"),
-            },
-        )
-        .expect("save note");
-        assert_eq!(saved.note_type, kind);
-    }
-    let all = note::list(&conn, &project, &note::Filter::default()).expect("list");
-    assert_eq!(all.len(), 8);
-
-    let decisions = note::list(
-        &conn,
-        &project,
-        &note::Filter {
-            note_type: Some("decision"),
-            ..note::Filter::default()
-        },
-    )
-    .expect("list decisions");
-    assert_eq!(decisions.len(), 1);
-
-    let err = note::list(
-        &conn,
-        &project,
-        &note::Filter {
-            note_type: Some("nonsense"),
-            ..note::Filter::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(err.code(), "INVALID_VALUE");
-}
-
-#[test]
-fn note_update_and_delete() {
-    let (mut conn, project) = fixture("noteupd");
-    let epic = add(&mut conn, &project, None, "Epic");
-    let saved = note::save(
-        &mut conn,
-        &project,
-        note::SaveNote {
-            id: None,
-            title: Some("Схема"),
-            content: Some("v1"),
-            note_type: Some("decision"),
-            node: Some(&epic.dot_id),
-            actor: None,
-        },
-    )
-    .expect("save");
-    assert_eq!(saved.dot_id.as_deref(), Some(epic.dot_id.as_str()));
-
-    let updated = note::save(
-        &mut conn,
-        &project,
-        note::SaveNote {
-            id: Some(saved.id),
-            title: None,
-            content: Some("v2: выбрали WAL"),
-            note_type: None,
-            node: None,
-            actor: None,
-        },
-    )
-    .expect("update");
-    assert_eq!(updated.content, "v2: выбрали WAL");
-    assert_eq!(updated.title, "Схема", "не переданное поле не затирается");
-
-    note::delete(&mut conn, &project, saved.id, "-").expect("delete");
-    assert!(
-        note::list(&conn, &project, &note::Filter::default())
-            .expect("list")
-            .is_empty()
-    );
 }
 
 #[test]
@@ -300,7 +203,7 @@ fn template_rejects_bad_kind_and_duplicate_name_updates_in_place() {
 }
 
 #[test]
-fn search_finds_nodes_and_notes_by_prefix() {
+fn search_finds_nodes_and_comments_by_prefix() {
     let (mut conn, project) = fixture("search");
     let epic = add(&mut conn, &project, None, "Миграции схемы");
     node::update(
@@ -314,19 +217,14 @@ fn search_finds_nodes_and_notes_by_prefix() {
         },
     )
     .expect("description");
-    note::save(
+    comment::add(
         &mut conn,
         &project,
-        note::SaveNote {
-            id: None,
-            title: Some("Решение по WAL"),
-            content: Some("включаем WAL для параллельных читателей"),
-            note_type: Some("decision"),
-            node: Some(&epic.dot_id),
-            actor: None,
-        },
+        &epic.dot_id,
+        "включаем WAL для параллельных читателей",
+        "agent",
     )
-    .expect("note");
+    .expect("comment");
 
     let hits = overview::search(&conn, &project, "миграц").expect("search");
     assert!(
@@ -337,8 +235,8 @@ fn search_finds_nodes_and_notes_by_prefix() {
 
     let by_body = overview::search(&conn, &project, "параллельных").expect("search body");
     assert!(
-        by_body.iter().any(|hit| hit.entity == "note"),
-        "поиск идёт и по тексту заметки: {by_body:?}"
+        by_body.iter().any(|hit| hit.entity == "comment"),
+        "поиск идёт и по тексту комментария: {by_body:?}"
     );
 
     // пунктуация не должна ломать поиск
@@ -624,10 +522,22 @@ fn schema_v2_database_migrates_to_v3_without_losing_rows() {
     assert_eq!(count("SELECT COUNT(*) FROM edges"), 1, "ребро на месте");
     assert_eq!(
         count("SELECT COUNT(*) FROM comments"),
-        1,
-        "комментарий на месте"
+        2,
+        "комментарий на месте, и заметка из фикстуры стала вторым"
     );
-    assert_eq!(count("SELECT COUNT(*) FROM notes"), 1, "заметка на месте");
+    // `notes` больше нет: схема v15 перенесла её в комментарии. Проверяется не отсутствие
+    // таблицы ради себя, а то, что её содержимое доехало — иначе «миграция прошла» значило бы
+    // «данные потеряны».
+    assert!(
+        conn.query_row(
+            "SELECT content FROM comments WHERE content LIKE '[%' ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .expect("заметка стала комментарием")
+        .contains("текст"),
+        "текст заметки не доехал"
+    );
 
     // Идентификаторы и родитель сохранены: пересборка не перенумеровала строки.
     let (id, parent): (i64, Option<i64>) = conn
