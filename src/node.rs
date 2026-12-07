@@ -63,6 +63,12 @@ pub struct Node {
     /// вопросы: метка отвечает «к чему относится», поле — «какое у него свойство».
     pub metadata: std::collections::BTreeMap<String, String>,
     pub archived_at: Option<String>,
+    /// Когда узел мягко удалён; `None` — живой.
+    ///
+    /// Поле есть в `Node` потому, что экран показывает удалённые помеченными, а `ls --fields`
+    /// обязан уметь назвать именно этот признак. `resolve` по-прежнему не отдаёт удалённые —
+    /// их видит только `resolve_including_deleted`, и это разные ответы на разные вопросы.
+    pub deleted_at: Option<String>,
     pub lease_holder: Option<String>,
     pub lease_expires_at: Option<String>,
     pub progress_done: f64,
@@ -348,6 +354,7 @@ fn map_node(row: &Row<'_>, project: &Project) -> rusqlite::Result<Node> {
         tags,
         metadata,
         archived_at: row.get("archived_at")?,
+        deleted_at: row.get("deleted_at")?,
         lease_holder: row.get("lease_holder")?,
         lease_expires_at: row.get("lease_expires_at")?,
         progress_done: row.get("progress_done")?,
@@ -432,7 +439,19 @@ pub fn address_exists(conn: &Connection, dot: &str) -> Result<bool> {
     Ok(found > 0)
 }
 
-/// Разрешает ссылку, включая мягко удалённые узлы (для `restore`).
+/// Разрешение ссылки, которое видит и мягко удалённые узлы.
+///
+/// Отдельно от [`resolve`] потому, что удалённый узел — не «несуществующий»: экран показывает его
+/// помеченным, чтобы его можно было вернуть. Смешивать два ответа в одном нельзя — иначе обычная
+/// правка молча правила бы удалённый узел, а `resolve` перестал бы быть ответом на «узел есть».
+pub fn resolve_including_deleted(
+    conn: &Connection,
+    project: &Project,
+    reference: &str,
+) -> Result<Node> {
+    resolve_any(conn, project, reference)
+}
+
 fn resolve_any(conn: &Connection, project: &Project, reference: &str) -> Result<Node> {
     // Ключ в ссылке важнее контекста и здесь: восстановить узел чужого проекта по адресу
     // можно из любой сессии.
@@ -1276,6 +1295,7 @@ pub const FIELDS: &[&str] = &[
     "tags",
     "metadata",
     "archived_at",
+    "deleted_at",
     "lease_holder",
     "lease_expires_at",
     "progress_done",

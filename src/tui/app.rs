@@ -73,6 +73,8 @@ pub struct CardMeta {
     pub worktree: Option<String>,
     /// Когда написан последний видимый комментарий, если он новее `updated_at`.
     pub commented_at: Option<String>,
+    /// Узел мягко удалён: карточка говорит это словами и не даёт с ним работать как с живым.
+    pub deleted: bool,
 }
 
 pub struct App {
@@ -468,13 +470,16 @@ impl App {
         // Описание — отдельным чтением: доска его не отдаёт, а панель под канбаном без него
         // показывает то же, что и колонка, то есть ничего нового.
         self.meta = CardMeta::default();
-        if let Ok(node) = crate::node::resolve(conn, project, &reference) {
+        // Вместе с удалёнными: карточка — единственное место, где удалённый узел можно вернуть,
+        // и «узел не найден» на нём самом было бы неправдой.
+        if let Ok(node) = crate::node::resolve_including_deleted(conn, project, &reference) {
             self.detail = node.description.unwrap_or_default();
             self.meta = CardMeta {
                 created_at: node.created_at,
                 updated_at: node.updated_at,
                 worktree: node.worktree,
                 commented_at: None,
+                deleted: node.deleted_at.is_some(),
             };
         }
         // Ошибка чтения панели не должна ломать доску: панель — удобство, а доска — работа.
@@ -1178,6 +1183,15 @@ impl App {
                         }
                         if intent == Intent::ChangeStatus {
                             self.prepare_statuses();
+                        }
+                        // `r` на удалённом узле возвращает его. Перехват здесь, а не в `perform`:
+                        // модель на `Release` открывает экран исхода, и до действия намерение не
+                        // доходит — а отпускать у следа нечего, аренды у него нет. Удалённость
+                        // знает строка доски, то есть экран, а не модель.
+                        if intent == Intent::Release
+                            && self.selected().is_some_and(|row| row.deleted)
+                        {
+                            return Outcome::Act(Intent::RestoreNode);
                         }
                         self.state.apply(intent)
                     }
@@ -2039,6 +2053,17 @@ impl App {
                 };
                 return self.reload(conn, project, shown);
             }
+            Intent::ToggleDeleted => {
+                self.board_filter.include_deleted = !self.board_filter.include_deleted;
+                let shown = if self.board_filter.include_deleted {
+                    // Подсказка называет клавишу возврата: включённый показ удалённых без неё
+                    // выглядит как список того, с чем уже ничего нельзя сделать.
+                    "удалённые показаны — цифра в карточке вернёт узел"
+                } else {
+                    "удалённые скрыты"
+                };
+                return self.reload(conn, project, shown);
+            }
             Intent::ToggleBranch => {
                 // Ветка берётся у git в момент включения, а не при каждом перечитывании: экран
                 // не должен менять содержимое от того, что человек переключил ветку в другом
@@ -2098,15 +2123,41 @@ impl App {
             _ => {}
         }
 
-        let reference = match self.selected() {
-            Some(row) => row.dot_id.clone(),
+        let (reference, row_deleted) = match self.selected() {
+            Some(row) => (row.dot_id.clone(), row.deleted),
             None => {
                 self.fail("под курсором нет узла");
                 return Outcome::Redraw;
             }
         };
 
+        // Удалённый узел — след, а не работа: аренда, отпускание и смена статуса на нём
+        // отказывают словами. Молчаливый отказ библиотеки («узел не найден») врал бы: узел есть,
+        // его видно, и человек не понял бы, почему с ним ничего нельзя сделать.
+        if row_deleted {
+            let allowed = matches!(
+                intent,
+                Intent::Open
+                    | Intent::Edit
+                    | Intent::AddComment
+                    | Intent::EditComment(_)
+                    | Intent::ArmCard(_)
+                    | Intent::DeleteComment(_)
+                    | Intent::RestoreNode
+            );
+            if !allowed {
+                self.fail(
+                    "узел удалён: его можно только вернуть (r) — остальное работает на живых",
+                );
+                return Outcome::Redraw;
+            }
+        }
+
         let result = match intent {
+            Intent::RestoreNode => crate::node::restore(conn, project, &reference).map(|node| {
+                self.say(format!("{} возвращён", node.dot_id));
+                ""
+            }),
             Intent::Claim => actions::claim(conn, project, &reference, &self.session)
                 .map(|token| self.tokens.insert(reference.clone(), token))
                 .map(|_| "аренда взята"),
@@ -2169,7 +2220,10 @@ impl App {
                 self.next_theme();
                 Ok("")
             }
-            Intent::ToggleDone | Intent::ToggleArchived | Intent::ToggleBranch => Ok(""),
+            Intent::ToggleDone
+            | Intent::ToggleArchived
+            | Intent::ToggleDeleted
+            | Intent::ToggleBranch => Ok(""),
             Intent::SubmitForm => self.submit(conn, project),
             Intent::SearchRun | Intent::SearchOpen | Intent::ResultDown | Intent::ResultUp => {
                 Ok("")
@@ -2331,6 +2385,7 @@ mod tests {
             days_overdue: 0,
             lease_holder: None,
             progress: "0%".to_string(),
+            deleted: false,
         }
     }
 
@@ -2482,6 +2537,7 @@ mod tests {
                 days_overdue: 0,
                 lease_holder: None,
                 progress: "0%".to_string(),
+                deleted: false,
             })
             .collect();
         let mut app = App::new(crate::overview::Board {
@@ -5236,6 +5292,105 @@ mod tests {
         );
     }
 
+    /// Сколько строк на доске: у `Board` нет своего счётчика строк, и считать его в тесте
+    /// приходится по колонкам — иначе проверка повторяла бы `open`, который как раз и мог
+    /// посчитать удалённое работой.
+    fn rows_on(app: &App) -> usize {
+        app.board.columns.iter().map(|column| column.count).sum()
+    }
+
+    /// Удалённый узел виден только по `V`, помечен и возвращается той же клавишей `r`.
+    ///
+    /// Проверяется отрицательный прогон тоже: по умолчанию удалённого на доске НЕТ, иначе «показ
+    /// удалённых» был бы всегда включён, а счётчики считали бы след работой.
+    #[test]
+    fn a_deleted_node_shows_up_only_after_the_toggle_and_comes_back_by_r() {
+        let (mut conn, project) = simple("deleted-board");
+        crate::node::delete(&mut conn, &project, "EDT-1").expect("удаление");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-deleted");
+
+        assert_eq!(rows_on(&app), 0, "удалённый виден без переключателя");
+        assert_eq!(app.board.open, 0, "удалённый посчитан открытым");
+
+        app.perform(&mut conn, &project, Intent::ToggleDeleted);
+        assert_eq!(rows_on(&app), 1, "переключатель не показал удалённый");
+        let row = app.selected().expect("строка").clone();
+        assert!(row.deleted, "строка не помечена удалённой");
+        assert_eq!(row.dot_id, "EDT-1");
+        assert_eq!(
+            app.board.open, 0,
+            "удалённый попал в «открыто»: след посчитан работой"
+        );
+
+        // Аренда удалённого — отказ словами, а не «узел не найден».
+        app.state.mode = Mode::Board;
+        app.perform(&mut conn, &project, Intent::Claim);
+        let message = app.message.clone().unwrap_or_default();
+        assert!(
+            message.contains("удалён"),
+            "отказ не назвал причину: {message:?}"
+        );
+
+        // `r` возвращает: узел жив, статус — тот, что был до удаления, аренды нет.
+        //
+        // Не `todo`: `node::restore` снимает `deleted_at` и не трогает статус — узел возвращается
+        // таким, каким его удалили. Принудительный перевод в `todo` переписал бы историю: `idea`,
+        // которую сняли, вернулась бы очередью, и человек искал бы причину в доске.
+        app.perform(&mut conn, &project, Intent::RestoreNode);
+        let alive = crate::node::resolve(&conn, &project, "EDT-1").expect("узел вернулся");
+        assert_eq!(
+            alive.status, "idea",
+            "вернулся не в свой статус: {}",
+            alive.status
+        );
+        assert!(alive.deleted_at.is_none(), "узел остался удалённым");
+
+        // Счётчики снова считают его работой — и он виден даже с выключенным показом.
+        app.perform(&mut conn, &project, Intent::ToggleDeleted);
+        assert_eq!(rows_on(&app), 1, "живой узел пропал с доски");
+        assert_eq!(app.board.open, 1, "живой узел не посчитан открытым");
+    }
+
+    /// Клавиша `r` на удалённом узле доходит до возврата, а не открывает выбор исхода.
+    ///
+    /// Проверяется путь от нажатия, а не намерение: перехват стоит в `handle` до `state.apply`, и
+    /// если он сломается, экран просто покажет «завершена / снята / провалена» — то есть
+    /// приглашение к работе, которой у следа нет. Такую поломку видно только с клавиши.
+    #[test]
+    fn the_r_key_on_a_deleted_row_returns_the_node_instead_of_opening_the_outcome_screen() {
+        let (mut conn, project) = simple("deleted-key");
+        crate::node::delete(&mut conn, &project, "EDT-1").expect("удаление");
+        let board = crate::overview::board_with(
+            &conn,
+            &project,
+            crate::overview::BoardFilter {
+                include_deleted: true,
+                ..Default::default()
+            },
+        )
+        .expect("board");
+        let mut app = App::with_session(board, "sess-deleted-key");
+        assert!(app.selected().is_some_and(|row| row.deleted), "строки нет");
+
+        let outcome = app.step(key(KeyCode::Char('r')));
+        assert_eq!(
+            outcome,
+            model::Outcome::Act(Intent::RestoreNode),
+            "r на удалённом не вернул узел"
+        );
+        app.perform(&mut conn, &project, Intent::RestoreNode);
+        assert_eq!(
+            app.state.mode,
+            Mode::Board,
+            "открылся экран исхода вместо возврата"
+        );
+        assert!(
+            crate::node::resolve(&conn, &project, "EDT-1").is_ok(),
+            "узел не вернулся"
+        );
+    }
+
     fn with_description(tag: &str) -> (rusqlite::Connection, crate::project::Project) {
         let (conn, project) = simple(tag);
         conn.execute(
@@ -5305,6 +5460,7 @@ mod tests {
                 days_overdue: 0,
                 lease_holder: None,
                 progress: "0%".to_string(),
+                deleted: false,
             })
             .collect();
         let mut app = App::new(crate::overview::Board {

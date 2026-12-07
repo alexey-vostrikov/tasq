@@ -1746,7 +1746,16 @@ fn draw_card(
     let width = usize::from(area.width.saturating_sub(2)).max(1);
     let heading = |text: &'static str| Line::from(text).style(theme.header_style());
     let mut lines: Vec<Line<'static>> = vec![
-        Line::from(row.dot_id.clone()).style(theme.header_style()),
+        Line::from(if row.deleted {
+            format!("{}   (удалён — r вернёт)", row.dot_id)
+        } else {
+            row.dot_id.clone()
+        })
+        .style(if row.deleted {
+            theme.dim_style()
+        } else {
+            theme.header_style()
+        }),
         Line::from(row.title.clone()).style(theme.text_style()),
         Line::from(""),
         Line::from(format!(
@@ -2112,6 +2121,11 @@ fn draw_list(
             // Просрочка — отдельным флагом в названии: цвет строки уже занят статусом, и
             // второй цвет на той же строке читался бы как «и то, и это».
             let mut title = row.title.clone();
+            // Пометка словами, а не только цветом: цвет строки уже занят статусом и просрочкой,
+            // а «тускло» на светлой теме читается как обычная строка.
+            if row.deleted {
+                title.push_str("  (удалён)");
+            }
             if row.days_overdue > 0 {
                 title.push_str(&format!("  просрочено {}", row.days_overdue));
             }
@@ -2122,7 +2136,9 @@ fn draw_list(
                 Cell::from(row.priority.clone()).style(paint(theme.dim_style())),
                 Cell::from(row.progress.clone()).style(paint(theme.dim_style())),
                 holder,
-                Cell::from(title).style(paint(if row.days_overdue > 0 {
+                Cell::from(title).style(paint(if row.deleted {
+                    theme.dim_style()
+                } else if row.days_overdue > 0 {
                     Style::default().fg(theme.overdue)
                 } else {
                     theme.text_style()
@@ -2374,9 +2390,16 @@ fn draw_kanban(
             lines.push(line);
             // Название — второй строкой: в колонке шириной в десять знаков оно не влезает рядом
             // с адресом, а обрезать название до «TUI: инт…» бессмысленно.
-            let mut title = Line::from(format!("  {}", row.title));
+            let title_text = if row.deleted {
+                format!("  {} (удалён)", row.title)
+            } else {
+                format!("  {}", row.title)
+            };
+            let mut title = Line::from(title_text);
             title = if selected {
                 title.style(theme.selected_style())
+            } else if row.deleted {
+                title.style(theme.dim_style())
             } else if row.days_overdue > 0 {
                 title.style(Style::default().fg(theme.overdue))
             } else {
@@ -2612,6 +2635,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: Some("hermes".to_string()),
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -2741,6 +2765,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -2758,19 +2783,19 @@ mod tests {
                 id: 1,
                 number: None,
                 edited_at: None,
+                deleted: false,
                 author: "hermes".to_string(),
                 text: "первый комментарий, длинный настолько, что переносится".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
-                deleted: false,
             },
             app::Comment {
                 id: 1,
                 number: None,
                 edited_at: None,
+                deleted: false,
                 author: "hermes".to_string(),
                 text: "второй".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
-                deleted: false,
             },
         ];
 
@@ -2832,10 +2857,10 @@ mod tests {
             id: 7,
             number: Some(2),
             edited_at: Some("2026-12-06T10:00:00.000Z".to_string()),
+            deleted: false,
             author: "hermes".to_string(),
             text: "исправлено".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
-            deleted: false,
         };
         let (lines, _) = comment_lines(
             &edited,
@@ -2853,10 +2878,10 @@ mod tests {
             id: 8,
             number: Some(1),
             edited_at: None,
+            deleted: false,
             author: "hermes".to_string(),
             text: "как было".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
-            deleted: false,
         };
         let (lines, _) = comment_lines(
             &clean,
@@ -2880,10 +2905,10 @@ mod tests {
             id: 1,
             number: None,
             edited_at: None,
+            deleted: false,
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
-            deleted: false,
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2918,10 +2943,10 @@ mod tests {
             id: 1,
             number: None,
             edited_at: None,
+            deleted: false,
             author: "hermes".to_string(),
             text: String::new(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
-            deleted: false,
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2954,6 +2979,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -2968,10 +2994,10 @@ mod tests {
             id: 1,
             number: None,
             edited_at: None,
+            deleted: false,
             author: "hermes".to_string(),
             text: text.to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
-            deleted: false,
         }];
         app
     }
@@ -3422,6 +3448,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 })
                 .collect(),
         });
@@ -3473,6 +3500,7 @@ mod tests {
                             days_overdue: 0,
                             lease_holder: None,
                             progress: "0%".to_string(),
+                            deleted: false,
                         })
                         .collect(),
                 },
@@ -3488,6 +3516,7 @@ mod tests {
                             days_overdue: 0,
                             lease_holder: None,
                             progress: "100%".to_string(),
+                            deleted: false,
                         })
                         .collect(),
                 },
@@ -3590,6 +3619,7 @@ mod tests {
                             days_overdue: 0,
                             lease_holder: None,
                             progress: "0%".to_string(),
+                            deleted: false,
                         })
                         .collect(),
                 },
@@ -3604,6 +3634,7 @@ mod tests {
                         days_overdue: 0,
                         lease_holder: None,
                         progress: "100%".to_string(),
+                        deleted: false,
                     }],
                 },
             ],
@@ -3740,6 +3771,7 @@ mod tests {
                             days_overdue: 0,
                             lease_holder: None,
                             progress: "0%".to_string(),
+                            deleted: false,
                         },
                         overview::BoardRow {
                             dot_id: "DEMO-2".to_string(),
@@ -3749,6 +3781,7 @@ mod tests {
                             days_overdue: 0,
                             lease_holder: None,
                             progress: "0%".to_string(),
+                            deleted: false,
                         },
                     ],
                 },
@@ -3763,6 +3796,7 @@ mod tests {
                         days_overdue: 0,
                         lease_holder: None,
                         progress: "100%".to_string(),
+                        deleted: false,
                     }],
                 },
             ],
@@ -3847,6 +3881,7 @@ mod tests {
                     days_overdue: 3,
                     lease_holder: Some("hermes".to_string()),
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 1,
@@ -3954,6 +3989,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4035,6 +4071,7 @@ mod tests {
                 days_overdue: 0,
                 lease_holder: None,
                 progress: "0%".to_string(),
+                deleted: false,
             })
             .collect();
         let mut app = app::App::new(overview::Board {
@@ -4141,6 +4178,7 @@ mod tests {
                         days_overdue: 0,
                         lease_holder: None,
                         progress: "0%".to_string(),
+                        deleted: false,
                     })
                     .collect(),
             }],
@@ -4211,6 +4249,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4260,6 +4299,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4388,6 +4428,7 @@ mod tests {
                         days_overdue: 0,
                         lease_holder: None,
                         progress: "0%".to_string(),
+                        deleted: false,
                     },
                     overview::BoardRow {
                         dot_id: "DEMO-2".to_string(),
@@ -4397,6 +4438,7 @@ mod tests {
                         days_overdue: 0,
                         lease_holder: None,
                         progress: "0%".to_string(),
+                        deleted: false,
                     },
                 ],
             }],
@@ -4504,6 +4546,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4559,6 +4602,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4614,6 +4658,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4809,6 +4854,7 @@ mod tests {
                 days_overdue: 0,
                 lease_holder: None,
                 progress: "0%".to_string(),
+                deleted: false,
             })
             .collect::<Vec<_>>();
         overview::Board {
@@ -4850,6 +4896,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,
@@ -4908,6 +4955,7 @@ mod tests {
                     days_overdue: 0,
                     lease_holder: None,
                     progress: "0%".to_string(),
+                    deleted: false,
                 }],
             }],
             overdue: 0,

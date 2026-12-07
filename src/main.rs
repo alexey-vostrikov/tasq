@@ -223,6 +223,9 @@ enum Command {
         /// Include archived nodes
         #[arg(short = 'a', long)]
         archived: bool,
+        /// Include soft-deleted nodes; they print with `deleted_at` filled
+        #[arg(long)]
+        deleted: bool,
         /// Hide nodes closed as done
         #[arg(short = 'n', long = "no-done")]
         no_done: bool,
@@ -2320,6 +2323,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             assignee,
             overdue,
             archived,
+            deleted,
             no_done,
             except_project,
             branch,
@@ -2373,7 +2377,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                         tag: tag.as_deref(),
                         overdue: *overdue,
                         include_archived: *archived,
-                        include_deleted: false,
+                        include_deleted: *deleted,
                         limit: *limit,
                         offset: *offset,
                     },
@@ -2390,7 +2394,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                         tag: tag.as_deref(),
                         overdue: *overdue,
                         include_archived: *archived,
-                        include_deleted: false,
+                        include_deleted: *deleted,
                         limit: *limit,
                         offset: *offset,
                     },

@@ -655,6 +655,9 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     exclude_done: arg_bool(args, "exclude_done"),
                     overdue: arg_bool(args, "overdue"),
                     include_archived: arg_bool(args, "include_archived"),
+                    // Удалённые в списке не показываются: `node_list` объявляет флаг как
+                    // только-CLI (предел схемы — двенадцать параметров), и принять его здесь
+                    // значило бы обещать в схеме то, чего в ней нет.
                     include_deleted: false,
                     limit: arg_i64(args, "limit"),
                     offset: arg_i64(args, "offset"),

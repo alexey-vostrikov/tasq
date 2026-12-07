@@ -178,6 +178,14 @@ pub enum Intent {
     ToggleDone,
     /// Показать или скрыть архив (`ls -a`).
     ToggleArchived,
+    /// Показать или скрыть мягко удалённые узлы (`ls --deleted`).
+    ToggleDeleted,
+    /// Вернуть мягко удалённый узел (`node::restore`).
+    ///
+    /// Отдельным намерением, а не «отпусканием»: отпускать у следа нечего, аренды у него нет.
+    /// Клавиша та же (`r`), но выбор между ними делает экран, у которого есть сама строка: у
+    /// модели нет базы, и знать, удалён ли узел под курсором, она не может.
+    RestoreNode,
     /// Включить или снять фильтр по текущей ветке git (`ls --branch`).
     ToggleBranch,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
@@ -424,6 +432,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         // строчные заняты: `a` создаёт узел, `n` пишет заметку.
         K::Char('D') => Some(I::ToggleDone),
         K::Char('A') => Some(I::ToggleArchived),
+        // `V` — удалённые. Заглавная, потому что строчная `v` переключает вид доски, а ряд
+        // переключателей вида (`D`, `A`, `B`) держится вместе.
+        K::Char('V') => Some(I::ToggleDeleted),
         // `B` — ветка: строчная `b` свободна, но заглавная держит ряд переключателей вида
         // (`D`, `A`, `T`) вместе, и человек ищет их рядом.
         K::Char('B') => Some(I::ToggleBranch),
@@ -776,6 +787,8 @@ impl State {
             I::NextTheme => O::Act(I::NextTheme),
             I::ToggleDone => O::Act(I::ToggleDone),
             I::ToggleArchived => O::Act(I::ToggleArchived),
+            I::ToggleDeleted => O::Act(I::ToggleDeleted),
+            I::RestoreNode => O::Act(I::RestoreNode),
             I::ToggleBranch => O::Act(I::ToggleBranch),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
@@ -1111,6 +1124,17 @@ mod tests {
         );
         assert_eq!(intent(Mode::Board, K::Char('l')), None);
         assert_eq!(intent(Mode::Board, K::Char('L')), None);
+    }
+
+    /// `V` показывает удалённые и не спорит с соседями: `v` — вид доски, `D` — выполненное,
+    /// `A` — архив, `B` — ветка. Пять переключателей вида живут одним рядом.
+    #[test]
+    fn shift_v_toggles_deleted_apart_from_its_neighbours() {
+        assert_eq!(intent(Mode::Board, K::Char('V')), Some(I::ToggleDeleted));
+        assert_eq!(intent(Mode::Board, K::Char('v')), Some(I::ToggleView));
+        assert_eq!(intent(Mode::Board, K::Char('D')), Some(I::ToggleDone));
+        assert_eq!(intent(Mode::Board, K::Char('A')), Some(I::ToggleArchived));
+        assert_eq!(intent(Mode::Board, K::Char('B')), Some(I::ToggleBranch));
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

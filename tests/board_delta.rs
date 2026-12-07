@@ -73,6 +73,7 @@ fn filters() -> Vec<(&'static str, BoardFilter)> {
             "скрыть выполненное",
             BoardFilter {
                 hide_done: true,
+                include_deleted: false,
                 ..BoardFilter::default()
             },
         ),
@@ -416,6 +417,7 @@ fn a_changed_filter_rereads_everything() {
             &fixture.project,
             BoardFilter {
                 hide_done: true,
+                include_deleted: false,
                 ..BoardFilter::default()
             },
         )
@@ -429,6 +431,7 @@ fn a_changed_filter_rereads_everything() {
         state.board(),
         &fixture.full(BoardFilter {
             hide_done: true,
+            include_deleted: false,
             ..BoardFilter::default()
         }),
         "доска после смены фильтра не та"

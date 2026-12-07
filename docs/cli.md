@@ -159,6 +159,7 @@ tasq ls [ОПЦИИ]
 | `--assignee` | `ASSIGNEE` | — | Filter by assignee |
 | `--overdue` | — | — | Only overdue nodes |
 | `-a`, `--archived` | — | — | Include archived nodes |
+| `--deleted` | — | — | Include soft-deleted nodes; they print with `deleted_at` filled |
 | `-n`, `--no-done` | — | — | Hide nodes closed as done |
 | `--except-project` | `KEY` | — | Project to leave out of the listing (repeatable); unknown keys are refused |
 | `--branch` | `NAME` | — | Only nodes of this branch; without a value — the current branch |

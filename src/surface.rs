@@ -592,7 +592,13 @@ pub const OPERATIONS: &[Operation] = &[
                 cli: CliName::Same,
             },
         ],
-        cli_only: &[],
+        // Предел схемы — двенадцать параметров, и `node_list` упирался в него до этой задачи.
+        // Поэтому флаг есть в CLI и на экране, а в схеме объявлен отказом: агент восстанавливает
+        // узел по адресу (`node_restore`), а список следов ему нужен реже, чем стоит бюджет.
+        cli_only: &[(
+            "deleted",
+            "предел схемы в двенадцать параметров; удалённое агент видит через node_restore, а флаг остаётся в CLI и на доске",
+        )],
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -696,7 +702,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("restore"),
-        tui: None,
+        tui: Some("карточка: r"),
     },
     Operation {
         tool: "node_update",
@@ -2006,10 +2012,6 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     (
         "node_reorder",
         "порядок соседей с экрана не меняется; план TASQDEV-33.3",
-    ),
-    (
-        "node_restore",
-        "удалённые узлы на доске не видны (нет показа удалённых); план TASQDEV-33.13",
     ),
     (
         "project_create",

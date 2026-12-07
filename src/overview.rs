@@ -478,6 +478,10 @@ pub struct BoardRow {
     pub days_overdue: i64,
     pub lease_holder: Option<String>,
     pub progress: String,
+    /// Узел мягко удалён. Строка остаётся в колонке (иначе удалённого не вернуть с экрана), но
+    /// в счётчики не идёт: удалённое — не работа.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 /// Колонка доски.
@@ -523,6 +527,11 @@ pub struct BoardFilter {
     pub hide_done: bool,
     /// Показать архив (`ls -a`).
     pub show_archived: bool,
+    /// Показать мягко удалённые (`ls --deleted`): на доске они помечены и не считаются работой.
+    ///
+    /// По умолчанию выключено, и это не вкус: удалённый узел — то, чего в работе нет. Но и
+    /// прятать его навсегда нельзя — вернуть его можно только с того экрана, где он виден.
+    pub include_deleted: bool,
     /// Только узлы этой ветки (`ls --branch`); `None` — фильтра нет.
     ///
     /// Владелец — `String`, а не `&str`, потому что фильтр живёт на экране дольше любого
@@ -544,6 +553,7 @@ pub fn board_with(conn: &Connection, project: &Project, filter: BoardFilter) -> 
         project,
         &Filter {
             include_archived: filter.show_archived,
+            include_deleted: filter.include_deleted,
             exclude_done: filter.hide_done,
             branch: filter.branch.as_deref(),
             ..Filter::default()
@@ -604,6 +614,11 @@ pub fn build_board(
     let mut incomplete = 0;
 
     for node in nodes {
+        // Удалённый узел не работа: он не идёт ни в «открыто», ни в «закрыто», и его аренда
+        // не считается. Показывается он только затем, чтобы его можно было вернуть.
+        if node.deleted_at.is_some() && !filter.include_deleted {
+            continue;
+        }
         if !filter.show_archived && node.archived_at.is_some() {
             continue;
         }
@@ -616,19 +631,26 @@ pub fn build_board(
             continue;
         }
         let status = crate::status::Status::parse(&node.effective_status);
+        let deleted = node.deleted_at.is_some();
         // Закрытость и выполненность — разные вопросы. `incomplete` закрыт (работа прекращена),
         // поэтому в «открыто» не идёт, но и в `done` не попадает: работа не сделана.
-        if status.is_some_and(crate::status::Status::is_terminal) {
-            if status.is_some_and(crate::status::Status::counts_as_done) {
-                done += 1;
-            } else if node.effective_status == "incomplete" {
-                incomplete += 1;
+        //
+        // Удалённый узел не попадает никуда: он не открыт и не закрыт, он след. Иначе в сводке
+        // оказалась бы работа, которой нет, — ровно та ошибка, из-за которой цифры доски
+        // пришлось когда-то сверять с базой вручную.
+        if !deleted {
+            if status.is_some_and(crate::status::Status::is_terminal) {
+                if status.is_some_and(crate::status::Status::counts_as_done) {
+                    done += 1;
+                } else if node.effective_status == "incomplete" {
+                    incomplete += 1;
+                }
+            } else {
+                open += 1;
             }
-        } else {
-            open += 1;
-        }
-        if node.lease_holder.is_some() {
-            leased += 1;
+            if node.lease_holder.is_some() {
+                leased += 1;
+            }
         }
         let days_overdue = match (&node.due_date, status) {
             (Some(due), Some(status)) if !status.is_terminal() => {
@@ -638,7 +660,8 @@ pub fn build_board(
             }
             _ => 0,
         };
-        if days_overdue > 0 {
+        // Просрочка удалённого не считается: срок у следа не имеет смысла.
+        if days_overdue > 0 && !deleted {
             overdue += 1;
         }
 
@@ -656,6 +679,7 @@ pub fn build_board(
             days_overdue,
             lease_holder: node.lease_holder.clone(),
             progress,
+            deleted,
         };
         if let Some(index) = by_status.get(&node.effective_status) {
             let column = &mut columns[*index];
@@ -727,12 +751,15 @@ impl BoardState {
     /// Полное чтение: стартовая точка для дальнейших обновлений.
     pub fn full(conn: &Connection, project: &Project, filter: BoardFilter) -> Result<Self> {
         // Архив читается всегда, даже когда скрыт: это цена одного условия на строку, зато
-        // включение `a` на экране не требует перечитать базу.
+        // включение `a` на экране не требует перечитать базу. Удалённые — наоборот, только по
+        // включённому показу: их чтение тянет те же строки, но смысла в них нет, пока `V` не
+        // нажата, а сборка доски удалённое всё равно отбросит.
         let nodes = node::list(
             conn,
             project,
             &Filter {
                 include_archived: true,
+                include_deleted: filter.include_deleted,
                 ..Filter::default()
             },
         )?;
