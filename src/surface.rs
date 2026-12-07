@@ -838,15 +838,12 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         tool: "project_create",
+        // Описания проекта здесь НЕТ намеренно: `project::create` его не принимает, у
+        // `tasq create project` такого флага нет, а в базе оно пусто у всех четырёх проектов.
+        // Аргумент, который обработчик не читает, — это обещание, которое теряет значение молча;
+        // задать описание можно через `project update`, и там оно работает.
         summary: "Create another project in the same database",
         args: &[
-            Arg {
-                name: "description",
-                kind: Kind::Str,
-                required: false,
-                description: "What the project is about",
-                cli: CliName::None,
-            },
             Arg {
                 name: "key",
                 kind: Kind::Str,

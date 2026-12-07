@@ -278,6 +278,117 @@ fn every_argument_the_handler_reads_is_declared() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// Обратная сторона предыдущей проверки: объявленный аргумент обязан где-то читаться.
+///
+/// Зачем отдельно. Сторож «читает → объявлено» уже был, и он молчал ровно в том случае, который
+/// и случился: `worktree` объявили в схеме `node_update`, а в обработчике оставили `None`.
+/// Агент видел аргумент в `tools/list`, передавал путь — и ничего не происходило, без отказа и без
+/// следа. Схема обещает то, чего не умеет, и узнаётся это только чтением кода.
+///
+/// Проверка текстовая и грубая: имя объявленного аргумента должно встретиться в теле обработчика
+/// хотя бы в кавычках. Общие читатели (`arg_resources`, `ctx.project_of_lease`, контекст проекта)
+/// имена не прячут, поэтому исключения не нужны — они ниже перечислены с причиной на случай, если
+/// появятся.
+#[test]
+fn every_declared_argument_is_read_by_the_handler() {
+    let problems = unread_arguments(include_str!("mcp/tools.rs"));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Тот же сторож на посаженном входе: объявленный аргумент, которого обработчик не касается,
+/// обязан покраснеть. Без этого «все аргументы читаются» — утверждение, которое никогда не
+/// проверялось на плохом случае, то есть украшение.
+#[test]
+fn the_argument_guard_rejects_an_unread_declaration() {
+    let fake = "        \"node_update\" => {\n            let _ = arg_str(args, \"title\");\n            worktree: None,\n        }\n";
+    let problems = unread_arguments(fake);
+    assert!(
+        problems.iter().any(|problem| problem.contains("worktree")),
+        "сторож промолчал на объявленном и нечитаемом аргументе: {problems:?}"
+    );
+}
+
+/// Аргументы, объявленные в схеме, но обработчиком не прочитанные.
+fn unread_arguments(source: &str) -> Vec<String> {
+    // Аргументы, которые обработчик не читает сам: их достаёт общий код.
+    const READ_BY_CONTEXT: &[(&str, &str)] = &[
+        (
+            "project",
+            "проект приходит из контекста вызова, а не из аргументов обработчика",
+        ),
+        (
+            "holder",
+            "имя держателя читает `arg_holder` — общий для взятия, правки и аренды",
+        ),
+        (
+            "resources",
+            "резервы разбирает `arg_resources` одним списком",
+        ),
+        (
+            "reserve",
+            "тот же `arg_resources`: имя аргумента упомянуто в хелпере, а не в обработчике",
+        ),
+        (
+            "lease",
+            "живость аренды проверяет `ctx.project_of_lease` до вызова",
+        ),
+        (
+            "token",
+            "токен разбирает `ctx.project_of_lease` перед вызовом",
+        ),
+    ];
+
+    let blocks = handler_blocks(source);
+    let mut problems: Vec<String> = Vec::new();
+    for (name, body) in &blocks {
+        let Some(op) = OPERATIONS.iter().find(|op| op.tool == name) else {
+            continue;
+        };
+        for arg in op.args {
+            if READ_BY_CONTEXT.iter().any(|(skip, _)| *skip == arg.name) {
+                continue;
+            }
+            // Имя в кавычках — так его читают все хелперы (`arg_str(args, "x")`).
+            let quoted = format!("\"{}\"", arg.name);
+            if !body.contains(&quoted) {
+                problems.push(format!(
+                    "{name}: аргумент `{}` объявлен в схеме, но обработчик его не читает — \
+                     агент передаст значение, и оно потеряется",
+                    arg.name
+                ));
+            }
+        }
+    }
+    problems.sort();
+    problems.dedup();
+    problems
+}
+
+/// Тела обработчиков `mcp/tools.rs`: имя и текст ветки `match`.
+fn handler_blocks(source: &str) -> Vec<(String, &str)> {
+    let mut starts: Vec<(String, usize)> = Vec::new();
+    let mut offset = 0usize;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if line.starts_with("        \"")
+            && trimmed.contains("\" => {")
+            && let Some(name) = trimmed.split('"').nth(1)
+        {
+            starts.push((name.to_string(), offset + line.len()));
+        }
+        offset += line.len();
+    }
+    let mut out = Vec::new();
+    for (index, (name, start)) in starts.iter().enumerate() {
+        let end = starts
+            .get(index + 1)
+            .map(|(_, next)| *next)
+            .unwrap_or(source.len());
+        out.push((name.clone(), &source[*start..end]));
+    }
+    out
+}
+
 /// Ссылка на ресурс в описании инструмента обязана вести к существующему ресурсу.
 ///
 /// Зачем. Инструкция для агента живёт ресурсом (`tasq://skill/workflow`), а узнаёт он о ней из

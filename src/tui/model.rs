@@ -220,8 +220,6 @@ pub enum Intent {
     EditorDiscard,
     /// Правка комментария под номером в карточке (1 — последний написанный).
     EditComment(usize),
-    /// Сохранить текст редактора, несмотря на замечания линтера.
-    EditorAcceptAnyway,
 }
 
 /// Намерение по режиму и клавише; `None` — клавиша здесь ничего не значит.
@@ -563,11 +561,7 @@ impl State {
         match intent {
             // Редактор многострочного текста живёт на экране (`App`): у модели нет ни буфера, ни
             // решения, что делать с нажатием, — её дело назвать намерение, а не исполнять его.
-            I::EditText
-            | I::Editor(_)
-            | I::EditorDiscard
-            | I::EditComment(_)
-            | I::EditorAcceptAnyway => O::Act(intent),
+            I::EditText | I::Editor(_) | I::EditorDiscard | I::EditComment(_) => O::Act(intent),
             I::MoveDown => self.step(1),
             I::MoveUp => self.step(-1),
             I::ColumnRight => self.shift_column(1),

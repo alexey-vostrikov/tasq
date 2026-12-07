@@ -633,10 +633,6 @@
     "description": "Create another project in the same database",
     "inputSchema": {
       "properties": {
-        "description": {
-          "description": "What the project is about",
-          "type": "string"
-        },
         "key": {
           "description": "Unique key, A-Z and 0-9",
           "type": "string"

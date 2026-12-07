@@ -120,6 +120,46 @@ impl Drop for Server {
 ///
 /// Список намеренно конкретный: если поле уберут из схемы, тест назовёт именно его, а не «схема
 /// изменилась».
+/// Объявленный аргумент обязан работать, а не только быть в схеме.
+///
+/// Повод живой: `worktree` стоял в схеме `node_update`, а обработчик передавал `None`. Агент видел
+/// аргумент в `tools/list`, передавал путь — и путь исчезал без отказа. Сторож в `surface_checks`
+/// теперь ловит такое по исходнику; этот тест ловит то же по поведению, через настоящий вызов.
+#[test]
+fn an_update_writes_the_worktree_it_was_given() {
+    let dir = temp_dir("worktree");
+    let (code, _, stderr) = run(&dir, &["init", "--key", "SUR"]);
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, stderr) = run(&dir, &["add", "узел с деревом"]);
+    assert_eq!(code, 0, "{stderr}");
+
+    let mut server = Server::start(&dir, "SUR");
+    let updated = server.call(
+        10,
+        "node_update",
+        json!({"ref": "SUR-1", "worktree": "/home/dev/wt-1234"}),
+    );
+    assert!(
+        updated["worktree"] == json!("/home/dev/wt-1234"),
+        "аргумент не дошёл до узла: {updated}"
+    );
+
+    // `node_get` отдаёт узел вложенным: `{"node": {...}, "parent": ...}`.
+    let read = server.call(11, "node_get", json!({"ref": "SUR-1"}));
+    assert_eq!(
+        read["node"]["worktree"],
+        json!("/home/dev/wt-1234"),
+        "worktree не сохранён: {read}"
+    );
+
+    // Пустая строка снимает путь — то же правило, что у `--branch`.
+    let cleared = server.call(12, "node_update", json!({"ref": "SUR-1", "worktree": ""}));
+    assert!(
+        cleared["worktree"].is_null(),
+        "пустая строка не сняла путь: {cleared}"
+    );
+}
+
 #[test]
 fn the_schema_declares_what_the_handler_reads() {
     let dir = temp_dir("schema");

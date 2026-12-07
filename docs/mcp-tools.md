@@ -8,18 +8,18 @@
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 44 | 6000 | 5491 |
+| `full` | 44 | 6000 | 5476 |
 | `core` | 21 | 3000 | 2997 |
 | `agent` | 27 | 4000 | 3545 |
 | `read-only` | 16 | 2000 | 1792 |
-| `migration` | 6 | 800 | 597 |
+| `migration` | 6 | 800 | 582 |
 
 ## Каталог
 
 | инструмент | профили | токенов | обязательные аргументы | описание |
 | --- | --- | --- | --- | --- |
 | `tasq_init` | full, agent, migration | 102 | — | Initialise the tracker in the current directory and register a project |
-| `project_create` | full, migration | 113 | `key`, `name` | Create another project in the same database |
+| `project_create` | full, migration | 98 | `key`, `name` | Create another project in the same database |
 | `project_list` | full, agent, read-only, migration | 60 | — | List projects with their node counts |
 | `project_update` | full, agent | 146 | — | Rename a project or change its description and status |
 | `project_delete` | full | 107 | — | Delete a project with all of its nodes, comments and history |

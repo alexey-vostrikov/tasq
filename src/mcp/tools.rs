@@ -613,7 +613,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     estimated_hours: arg_f64(args, "estimated_hours"),
                     source_ref: arg_str(args, "source_ref"),
                     branch: None,
-                    worktree: None,
+                    worktree: arg_str(args, "worktree"),
                     tag_add: &[],
                     tag_remove: &[],
                     tags: (!set_tags.is_empty()).then_some(set_tags.as_slice()),

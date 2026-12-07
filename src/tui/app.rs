@@ -557,40 +557,35 @@ impl App {
             }
             super::editor::Outcome::Accept => {
                 let text = buffer.text();
-                // Разметка проверяется ДО записи, но не запрещает её: замечание — предупреждение с
-                // подтверждением. Текст задачи — содержимое, а не конфигурация, и ронять сохранение
-                // значило бы вынуждать обходить линтер.
+                // Разметка проверяется, но НЕ запирает запись: замечание — уведомление, а не гейт.
+                // Текст задачи — содержимое, а не конфигурация, и вопрос «точно сохранить?» на
+                // каждой незакрытой кавычке превращает линтер в помеху, которую обходят.
+                //
                 // Ключи проектов нужны, чтобы имена стандартов в тексте не считались адресами,
                 // а `address_exists` ищет по всей базе, не только в текущем проекте.
                 let keys = crate::project::keys(conn).unwrap_or_default();
                 let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
                 let exists = |dot: &str| crate::node::address_exists(conn, dot).unwrap_or(false);
                 let findings = crate::lint::lint(&text, &key_refs, Some(&exists));
-                if !findings.is_empty() {
-                    // Курсор встаёт на первое замечание сразу: если человек откажется сохранять,
-                    // он окажется там, где править.
-                    if let Some(first) = findings.first()
-                        && let Some(buffer) = self.editor.as_mut()
-                    {
-                        buffer.place(first.line.saturating_sub(1), 0);
-                    }
-                    let first = findings.first().map(|finding| {
-                        format!(
-                            "строка {}: {}: {}",
-                            finding.line, finding.rule, finding.message
-                        )
-                    });
-                    self.info(format!(
-                        "{} замечан(ий) к разметке; {} — y сохранит, n вернёт в текст",
-                        findings.len(),
-                        first.unwrap_or_default()
-                    ));
-                    self.state.back_to = Some(Mode::Editor);
-                    self.state.pending = Some(Intent::EditorAcceptAnyway);
-                    self.state.mode = Mode::Confirm;
-                    return;
-                }
                 self.save_editor_text(conn, project);
+                // Сообщение о замечаниях ставится ПОСЛЕ записи и только если она прошла: иначе
+                // оно перекрыло бы отказ («пустой комментарий не сохраняется»), и человек читал бы
+                // про кавычки там, где ему сказали про пустой текст.
+                if !findings.is_empty() && self.editor.is_none() {
+                    let first = findings
+                        .first()
+                        .map(|finding| {
+                            format!(
+                                "строка {}: {}: {}",
+                                finding.line, finding.rule, finding.message
+                            )
+                        })
+                        .unwrap_or_default();
+                    self.info(format!(
+                        "сохранено; замечаний к разметке: {} ({first})",
+                        findings.len()
+                    ));
+                }
             }
             super::editor::Outcome::Cancel => {
                 // Esc без правок закрывает сразу: спрашивать «точно?» там, где терять нечего, —
@@ -1723,10 +1718,6 @@ impl App {
             }
             Intent::EditorDiscard => {
                 self.close_editor(None);
-                return Outcome::Redraw;
-            }
-            Intent::EditorAcceptAnyway => {
-                self.save_editor_text(conn, project);
                 return Outcome::Redraw;
             }
             Intent::Editor(key) => {
@@ -4267,10 +4258,13 @@ mod tests {
         );
     }
 
-    /// Замечание линтера — предупреждение, а не запрет: Ctrl+S спрашивает, `y` сохраняет, `n`
-    /// возвращает в текст и ставит курсор на первое замечание.
+    /// Замечание линтера — уведомление, а не гейт: текст записывается сразу, а число замечаний и
+    /// первое из них называются в строке состояния.
+    ///
+    /// Проверяется именно ОТСУТСТВИЕ вопроса: подтверждение здесь было бы гейтом, а гейт на
+    /// содержимом заставляет обходить инструмент — тогда линтер не учит ничему.
     #[test]
-    fn a_lint_finding_asks_before_saving_and_can_be_overridden() {
+    fn a_lint_finding_is_reported_but_does_not_block_saving() {
         let (mut conn, project) = simple("lint-warn");
         let board = crate::overview::board(&conn, &project).expect("board");
         let mut app = App::with_session(board, "sess-lint");
@@ -4293,38 +4287,19 @@ mod tests {
 
         assert_eq!(
             app.state.mode,
-            Mode::Confirm,
-            "замечание не спросило подтверждения"
-        );
-        let message = app.message.clone().unwrap_or_default();
-        assert!(message.contains("замечан"), "{message}");
-        assert!(message.contains("unclosed-fence"), "{message}");
-        // Курсор уже на замечании: отказ вернёт человека туда, где править.
-        assert_eq!(
-            app.editor.as_ref().map(|buffer| buffer.row()),
-            Some(1),
-            "курсор не встал на строку замечания"
-        );
-
-        // Отказ: возвращаемся в редактор, поле не переписано.
-        app.state.apply(model::Intent::Cancel);
-        assert_eq!(app.state.mode, Mode::Editor);
-        assert_eq!(app.field("описание"), Some(""));
-
-        // Согласие: текст ложится в поле как есть.
-        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
-        app.state.apply(model::Intent::Confirm);
-        app.perform(&mut conn, &project, Intent::EditorAcceptAnyway);
-        assert_eq!(
-            app.state.mode,
             Mode::Form,
-            "после согласия не вернулись в форму"
+            "замечание заперло запись: {:?}",
+            app.message
         );
         assert_eq!(
             app.field("описание"),
             Some("первая\n```\nкод"),
             "текст записан не тот"
         );
+        let message = app.message.clone().unwrap_or_default();
+        assert!(message.contains("замечаний"), "{message}");
+        assert!(message.contains("unclosed-fence"), "{message}");
+        assert!(message.contains("строка 2"), "{message}");
     }
 
     /// Пустой текст не сохраняется: удаление — отдельное действие, и стереть комментарий
