@@ -220,7 +220,7 @@ fn render_tools() -> String {
 /// новую операцию: ровно так разошлись `tags` и `metadata` между CLI и MCP, а TUI до TASQDEV-33.1
 /// в этом списке не было вовсе.
 fn render_parity() -> String {
-    use crate::surface::{OPERATIONS, TUI_ABSENT};
+    use crate::surface::{OPERATIONS, TUI_ABSENT, TUI_ARGS};
 
     let mut out = String::new();
     out.push_str("# Паритет CLI, MCP и TUI\n\n");
@@ -265,6 +265,37 @@ fn render_parity() -> String {
                 None => format!("нет: {reason}"),
             }
         ));
+    }
+    out.push('\n');
+
+    out.push_str("## Аргументы операций с экраном\n\n");
+    out.push_str(
+        "Тот же каталог, но глубже: клавиша может быть, идти в библиотеку и делать не то, что \
+команда. У каждой операции с местом на экране каждый аргумент либо задаётся экраном, либо назван \
+с причиной, почему нет; голый аргумент краснит сторож.\n\n",
+    );
+    out.push_str("| операция | задаёт с экрана | не задаёт — почему |\n");
+    out.push_str("| --- | --- | --- |\n");
+    for (tool, reachable, missing) in TUI_ARGS {
+        let reach = if reachable.is_empty() {
+            "—".to_string()
+        } else {
+            reachable
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let absent = if missing.is_empty() {
+            "—".to_string()
+        } else {
+            missing
+                .iter()
+                .map(|(name, why)| format!("`{name}` — {}", escape(why)))
+                .collect::<Vec<_>>()
+                .join("<br>")
+        };
+        out.push_str(&format!("| `{tool}` | {reach} | {absent} |\n"));
     }
     out.push('\n');
 

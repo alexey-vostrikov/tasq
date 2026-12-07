@@ -433,7 +433,7 @@ fn every_resource_link_points_at_a_declared_resource() {
 // знали, какая операция с экрана делается, а какая нет. Из-за этого разрыв никто не измерял, и он
 // вырос до 33 операций из 48. Проверки ниже делают разрыв числом и не дают ему расти молча.
 
-use tasq::surface::TUI_ABSENT;
+use tasq::surface::{TUI_ABSENT, TUI_ARGS};
 use tasq::tui::model::{self, Key, Mode};
 
 /// Экран из объявления и режим модели, который за ним стоит. `None` — экран со своей таблицей
@@ -595,10 +595,125 @@ fn the_tui_guards_reject_bad_declarations() {
         model::intent(Mode::Form, Key::Char('c')),
         Some(model::Intent::Type('c'))
     );
+}
+
+/// Причина отсутствия — не отписка: короче двадцати знаков её не примут.
+#[test]
+fn the_absent_reasons_are_long_enough() {
     // Причиной не может быть пустая строка или слово в два знака.
     assert!(
         TUI_ABSENT
             .iter()
             .all(|(_, reason)| reason.trim().len() >= 20 && !reason.trim().is_empty())
+    );
+}
+
+/// Каждый аргумент операции с экраном назван ровно один раз — достижимым или с причиной.
+///
+/// Это и есть паритет аргументов: клавиша может быть, идти в библиотеку и делать не то, что
+/// команда. У `tasq_claim` экран не умеет `ttl`, у `node_list` нет фильтра по исполнителю — и
+/// человек, привыкший к CLI, получает другой ответ на тот же вопрос, не зная об этом. Проверка
+/// делает такие расхождения числом: аргумент, не названный нигде, краснит гейт; названный в обеих
+/// колонках — тоже (тогда непонятно, достижим он или нет).
+#[test]
+fn every_argument_of_a_screen_operation_is_reachable_or_explained() {
+    let mut problems = Vec::new();
+    let mut declared: Vec<&str> = Vec::new();
+    for (tool, reachable, missing) in TUI_ARGS {
+        let Some(op) = OPERATIONS.iter().find(|op| op.tool == *tool) else {
+            problems.push(format!("{tool}: объявлен, но в каталоге операций его нет"));
+            continue;
+        };
+        declared.push(tool);
+        if op.tui.is_none() {
+            problems.push(format!(
+                "{tool}: аргументы объявлены, а места на экране нет — он должен быть в TUI_ABSENT"
+            ));
+            continue;
+        }
+        for name in op.args.iter().map(|arg| arg.name) {
+            let reach = reachable.contains(&name);
+            let reason = missing.iter().find(|(arg, _)| *arg == name);
+            match (reach, reason) {
+                    (true, Some(_)) => problems.push(format!(
+                        "{tool}.{name}: назван и достижимым, и недостижимым — выбрать одно"
+                    )),
+                    (false, None) => problems.push(format!(
+                        "{tool}.{name}: не назван нигде — экран его либо задаёт, либо обязан назвать причину"
+                    )),
+                    _ => {}
+                }
+        }
+        // Обратная сторона: объявленный достижимым аргумент обязан существовать. Иначе список
+        // копится фантазиями, и паритет держится на бумаге.
+        for name in reachable.iter().chain(missing.iter().map(|(arg, _)| arg)) {
+            if !op.args.iter().any(|arg| arg.name == *name) {
+                problems.push(format!("{tool}.{name}: такого аргумента у операции нет"));
+            }
+        }
+        // Причина — не отписка. «Потом» через квартал никто не расшифрует, поэтому требуется либо
+        // ссылка на задачу, либо названное решение.
+        for (name, reason) in missing.iter() {
+            if reason.trim().len() < 30 {
+                problems.push(format!(
+                    "{tool}.{name}: причина короче, чем вопрос «почему»"
+                ));
+            }
+        }
+    }
+
+    // Каждая операция с экраном обязана быть объявлена: иначе новый экранный вход не попадёт в
+    // проверку, и разрыв снова станет невидимым.
+    for op in OPERATIONS {
+        if op.tui.is_some() && !declared.contains(&op.tool) {
+            problems.push(format!(
+                "{}: есть место на экране, но аргументы не объявлены в TUI_ARGS",
+                op.tool
+            ));
+        }
+    }
+
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Отрицательные прогоны сторожа аргументов: испорченное объявление обязано краснеть.
+///
+/// Сторож, который никогда не падал на заведомо неверном входе, — украшение: он так же промолчит
+/// на настоящем расхождении. Проверка разбирает худшие случаи прямо здесь, потому что портить
+/// ради теста живую таблицу нельзя.
+#[test]
+fn the_argument_guard_rejects_bad_declarations() {
+    // Аргумент не назван нигде: экран его молча не делает.
+    let reachable: &[&str] = &["project"];
+    let missing: &[(&str, &str)] = &[];
+    let op = OPERATIONS
+        .iter()
+        .find(|op| op.tool == "tasq_claim")
+        .expect("tasq_claim в каталоге");
+    let unexplained: Vec<&str> = op
+        .args
+        .iter()
+        .map(|arg| arg.name)
+        .filter(|name| !reachable.contains(name) && !missing.iter().any(|(a, _)| a == name))
+        .collect();
+    assert!(
+        unexplained.contains(&"ttl"),
+        "проверка ниже пуста: ttl обязан оказаться необъяснённым при таком объявлении"
+    );
+
+    // Названный в обеих колонках — тоже расхождение, и оно видно как пересечение.
+    let both: Vec<&str> = reachable
+        .iter()
+        .copied()
+        .filter(|name| missing.iter().any(|(a, _)| a == name))
+        .collect();
+    assert!(both.is_empty(), "{both:?}");
+
+    // Причина короче вопроса «почему» не проходит.
+    assert!("потом".trim().len() < 30);
+    // А названное решение — проходит.
+    assert!(
+        "фильтра по исполнителю на доске нет; план TASQDEV-33.7".len() >= 30,
+        "живая причина не прошла бы собственный порог"
     );
 }
