@@ -56,6 +56,9 @@ pub struct Comment {
     /// Когда текст правили; `None` — не правили. Из журнала, а не из колонки: журнал и есть
     /// запись правок.
     pub edited_at: Option<String>,
+    /// Удалён мягко. Такой комментарий карточка показывает помеченным, и его номер возвращает
+    /// текст: без этого удаление с экрана было бы необратимым, а след остался бы у всех.
+    pub deleted: bool,
 }
 
 /// Что карточка знает о выбранном узле помимо доски: даты и путь рабочего дерева.
@@ -461,11 +464,16 @@ impl App {
                     .push(format!("{} {}", entry.dot_id, entry.title));
             }
         }
-        if let Ok(comments) = crate::comment::list(conn, project, &reference, false) {
+        // Удалённые читаются вместе с живыми: их всего пять в окне показа, и удалённый почти
+        // всегда тот, что удалили только что. Скрывать его значило бы требовать CLI для возврата —
+        // ровно та дыра, ради которой задача и заведена.
+        if let Ok(comments) = crate::comment::list(conn, project, &reference, true) {
             // Комментарии идут от старых к новым в исходном списке, а карточка показывает
             // последние пять; дата «последнего» берётся ДО усечения: если в узле двадцать
             // комментариев, самый свежий всё равно последний.
-            if let Some(last) = comments.last()
+            // Удалённый комментарий датой не считается: строку «комментарий …» карточка ставит
+            // ради реплики, которую человек может прочитать, а удалённой реплики там нет.
+            if let Some(last) = comments.iter().rev().find(|c| !c.is_deleted)
                 && last.created_at > self.meta.updated_at
             {
                 self.meta.commented_at = Some(last.created_at.clone());
@@ -480,6 +488,7 @@ impl App {
                     text: comment.content,
                     created_at: comment.created_at,
                     edited_at: comment.edited_at,
+                    deleted: comment.is_deleted,
                 });
             }
         }
@@ -532,6 +541,56 @@ impl App {
         self.editor_preview = true;
         self.editor_return = self.state.mode;
         self.state.mode = Mode::Editor;
+    }
+
+    /// Удаляет комментарий под номером: мягко, как и в CLI, но с подтверждением.
+    ///
+    /// Мягкое удаление не значит тайное: след остаётся у всех, кто текст читал, — поэтому вопрос
+    /// обязателен, а не «удаление всё равно обратимо». Обратимость видна в карточке: удалённый
+    /// остаётся в окне с пометкой, и его номер возвращает текст.
+    fn delete_comment(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+        index: usize,
+    ) {
+        let Some(comment) = self.comments.get(index) else {
+            self.fail(format!("комментария №{} нет в карточке", index + 1));
+            return;
+        };
+        let (id, number) = (comment.id, index + 1);
+        match crate::comment::delete(conn, project, id, "-", None) {
+            Ok(_) => {
+                self.state.comment_action = model::CommentAction::Edit;
+                self.say(format!(
+                    "комментарий {number} удалён — цифра {number} вернёт его"
+                ));
+                let _ = self.reload_card(conn, project);
+            }
+            Err(err) => self.fail(describe(&err)),
+        }
+    }
+
+    /// Возвращает удалённый комментарий — без вопроса: это отмена удаления, а не потеря.
+    fn restore_comment(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+        index: usize,
+    ) {
+        let Some(comment) = self.comments.get(index) else {
+            self.fail(format!("комментария №{} нет в карточке", index + 1));
+            return;
+        };
+        let (id, number) = (comment.id, index + 1);
+        match crate::comment::restore(conn, project, id, "-") {
+            Ok(_) => {
+                self.state.comment_action = model::CommentAction::Edit;
+                self.say(format!("комментарий {number} восстановлен"));
+                let _ = self.reload_card(conn, project);
+            }
+            Err(err) => self.fail(describe(&err)),
+        }
     }
 
     /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
@@ -1705,6 +1764,14 @@ impl App {
         intent: Intent,
     ) -> Outcome {
         self.clear_message();
+        // Взвод «x» снимается любым намерением, кроме цифры: клавиша, нажатая минуту назад, не
+        // должна срабатывать при следующей правке.
+        if !matches!(
+            intent,
+            Intent::ArmComment(_) | Intent::EditComment(_) | Intent::DeleteComment(_)
+        ) {
+            self.state.comment_action = model::CommentAction::Edit;
+        }
         // Переключение проекта — не действие над узлом: ссылки под курсором тут нет и быть не
         // должно, поэтому оно обрабатывается до выбора строки.
         if intent == Intent::ProjectOpen {
@@ -1744,7 +1811,34 @@ impl App {
                 return Outcome::Redraw;
             }
             Intent::EditComment(index) => {
-                self.open_comment_editor(index);
+                // Номер удалённого комментария возвращает текст: правки в удалённом нет, а номер
+                // остаётся ровно ради возврата — иначе восстановить можно только из CLI.
+                let deleted = self.comments.get(index).map(|c| c.deleted);
+                match (self.state.comment_action, deleted) {
+                    (model::CommentAction::Delete, _) => {
+                        self.state.back_to = Some(model::Mode::Node);
+                        self.state.pending = Some(Intent::DeleteComment(index));
+                        self.state.mode = model::Mode::Confirm;
+                        return Outcome::Redraw;
+                    }
+                    (_, Some(true)) => {
+                        self.restore_comment(conn, project, index);
+                        return Outcome::Redraw;
+                    }
+                    _ => {
+                        self.open_comment_editor(index);
+                        return Outcome::Redraw;
+                    }
+                }
+            }
+            Intent::ArmComment(action) => {
+                self.state.comment_action = action;
+                let last = self.comments.len().min(5);
+                self.say(format!("какой комментарий удалить? 1-{last}, Esc — отмена"));
+                return Outcome::Redraw;
+            }
+            Intent::DeleteComment(index) => {
+                self.delete_comment(conn, project, index);
                 return Outcome::Redraw;
             }
             Intent::EditorDiscard => {
@@ -2574,6 +2668,7 @@ mod tests {
             author: "hermes".to_string(),
             text: "| ключ | инфраструктурная | ответственность |\n|---|---|---|\n| a | разработческая | эксплуатационная |".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+                deleted: false,
         }];
         let terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).expect("terminal");
@@ -4333,6 +4428,128 @@ mod tests {
         assert!(
             app.comments[0].edited_at.is_some(),
             "карточка не знает, что комментарий правили"
+        );
+    }
+
+    /// Удаление с экрана: `x` спрашивает номер, подтверждение удаляет мягко, цифра возвращает.
+    ///
+    /// Проверяется вся цепочка, потому что порознь её половины выглядят рабочими: взвод без
+    /// вопроса удалял бы с одного нажатия, а удаление без показа удалённого делало бы возврат
+    /// невозможным с экрана — то есть задача сводилась бы к «удалить и пойти в CLI».
+    #[test]
+    fn a_comment_is_deleted_with_a_question_and_restored_by_its_number() {
+        let (mut conn, project) = simple("comment-delete");
+        let node = crate::node::resolve(&conn, &project, "EDT-1").expect("узел");
+        crate::comment::add(&mut conn, &project, &node.dot_id, "спорный текст", "hermes")
+            .expect("комментарий");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-comment-delete");
+        app.state.mode = Mode::Node;
+        app.reload_card(&conn, &project).expect("карточка");
+        assert_eq!(app.comments.len(), 1);
+
+        // `x` не удаляет, а спрашивает номер.
+        app.perform(
+            &mut conn,
+            &project,
+            Intent::ArmComment(model::CommentAction::Delete),
+        );
+        assert!(
+            !app.comments[0].deleted,
+            "взвод удалил комментарий без цифры"
+        );
+        assert!(
+            app.message.as_deref().unwrap_or_default().contains("1-1"),
+            "подсказка не назвала номера: {:?}",
+            app.message
+        );
+
+        // Цифра взводит вопрос, а не удаляет.
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+        assert_eq!(app.state.mode, Mode::Confirm, "удаление без подтверждения");
+        assert_eq!(
+            app.pending(),
+            Some(Intent::DeleteComment(0)),
+            "подтверждается не удаление"
+        );
+        assert_eq!(
+            crate::comment::list(&conn, &project, &node.dot_id, false)
+                .expect("список")
+                .len(),
+            1,
+            "комментарий удалён до ответа"
+        );
+
+        // `y` отвечает модели, и та возвращает намерение — его исполняет экран.
+        let confirmed = app.state.apply(Intent::Confirm);
+        assert_eq!(
+            confirmed,
+            model::Outcome::Act(Intent::DeleteComment(0)),
+            "подтверждение не вернуло удаление"
+        );
+        app.perform(&mut conn, &project, Intent::DeleteComment(0));
+        assert_eq!(
+            crate::comment::list(&conn, &project, &node.dot_id, false)
+                .expect("список")
+                .len(),
+            0,
+            "живой список не опустел"
+        );
+        app.reload_card(&conn, &project).expect("карточка");
+        assert_eq!(app.comments.len(), 1, "удалённый пропал из карточки");
+        assert!(app.comments[0].deleted, "пометки «удалён» нет");
+        assert_eq!(app.comments[0].number, Some(1), "номер у удалённого снят");
+        assert_eq!(
+            app.meta.commented_at, None,
+            "удалённый комментарий остался датой в шапке карточки"
+        );
+
+        // Цифра на удалённом возвращает текст: правки в удалённом нет.
+        let created = app.comments[0].created_at.clone();
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+        let back = crate::comment::list(&conn, &project, &node.dot_id, false).expect("список");
+        assert_eq!(back.len(), 1, "комментарий не вернулся");
+        assert_eq!(
+            back[0].content, "спорный текст",
+            "текст потерян при возврате"
+        );
+        assert_eq!(
+            back[0].created_at, created,
+            "возврат переписал дату создания"
+        );
+        app.reload_card(&conn, &project).expect("карточка");
+        assert!(!app.comments[0].deleted, "пометка осталась после возврата");
+    }
+
+    /// Взвод снимается первой же другой клавишей: иначе `x`, нажатый минуту назад, сработал бы
+    /// при следующей правке — и правка стала бы удалением.
+    #[test]
+    fn arming_a_delete_survives_only_until_the_next_key() {
+        let (mut conn, project) = simple("comment-arm");
+        let node = crate::node::resolve(&conn, &project, "EDT-1").expect("узел");
+        crate::comment::add(&mut conn, &project, &node.dot_id, "текст", "hermes").expect("комм.");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-comment-arm");
+        app.state.mode = Mode::Node;
+        app.reload_card(&conn, &project).expect("карточка");
+
+        app.perform(
+            &mut conn,
+            &project,
+            Intent::ArmComment(model::CommentAction::Delete),
+        );
+        app.perform(&mut conn, &project, Intent::ScrollDown);
+        assert_eq!(
+            app.state.comment_action,
+            model::CommentAction::Edit,
+            "взвод пережил постороннюю клавишу"
+        );
+
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+        assert_eq!(
+            app.state.mode,
+            Mode::Editor,
+            "после снятого взвода цифра не открыла правку"
         );
     }
 

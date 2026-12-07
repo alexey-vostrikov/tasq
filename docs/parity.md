@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 44. Доступно с экрана: 18 (41 %). Недоступно с причиной: 26.
+Операций в каталоге: 44. Доступно с экрана: 19 (43 %). Недоступно с причиной: 25.
 
 ## Операции
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | `activity_log` | `log` | full, core, agent, read-only | нет: экрана журнала нет; план TASQDEV-33.6 |
 | `comment_add` | `comment add` | full, core, agent | карточка: m, Insert |
-| `comment_delete` | `comment rm` | full | нет: удаление комментария с экрана не сделано; план TASQDEV-34.11 |
+| `comment_delete` | `comment rm` | full | карточка: x |
 | `comment_list` | `comment ls` | full, core, agent, read-only | карточка |
 | `node_archive` | `archive` | full, agent | карточка: A |
 | `node_batch_update` | `bulk set` | full, core | нет: пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3 |

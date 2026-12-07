@@ -222,7 +222,9 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: true,
         idempotent: true,
         cli: Some("comment rm"),
-        tui: None,
+        // Цифра называется не здесь: она же открывает правку, и `comment_update` объявляет её
+        // своим. Удаление начинается с `x`, и это единственная клавиша, которой оно своё.
+        tui: Some("карточка: x"),
     },
     Operation {
         tool: "comment_list",
@@ -1996,10 +1998,6 @@ pub const CLI_ONLY: &[(&str, &str)] = &[
 /// в терминальный экран.
 pub const TUI_ABSENT: &[(&str, &str)] = &[
     ("activity_log", "экрана журнала нет; план TASQDEV-33.6"),
-    (
-        "comment_delete",
-        "удаление комментария с экрана не сделано; план TASQDEV-34.11",
-    ),
     (
         "node_batch_update",
         "пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3",

@@ -993,7 +993,8 @@ const HELP_LINES: &[(&str, &str)] = &[
 
 /// В карточке те же клавиши значат другое — об этом одна строка, а не второй список.
 const HELP_CARD_NOTE: &str = "в карточке: j/k и PgUp/PgDn листают текст, m — новый комментарий, 1-5 — правка \
-     показанного. Ctrl+E открывает многострочный редактор с предпросмотром: Ctrl+S — записать, Esc — отменить";
+     показанного, x — удаление (потом цифра, затем y), цифра на удалённом возвращает его. Ctrl+E открывает \
+     многострочный редактор с предпросмотром: Ctrl+S — записать, Esc — отменить";
 
 /// Прямоугольник справки: по центру экрана, не больше содержимого.
 ///
@@ -1049,6 +1050,11 @@ fn mode_text(app: &app::App) -> String {
             text
         }
         _ => match app.pending() {
+            // Вопрос называется словами, а не именем намерения: «подтвердить DeleteComment(2)»
+            // не отвечает на то, что человек сейчас сделает.
+            Some(model::Intent::DeleteComment(index)) => {
+                format!("удалить комментарий {}?  y / n", index + 1)
+            }
             Some(intent) => format!("подтвердить {intent:?}?  y / n"),
             None => String::new(),
         },
@@ -1116,7 +1122,11 @@ fn comment_lines(
     // правка существующего комментария была бы недостижима с экрана вовсе.
     // Правленый комментарий помечается: иначе исправленная реплика читается как исходная, и
     // спорят с текстом, которого уже не было.
-    let mark = if comment.edited_at.is_some() {
+    // Удалённый помечается ОТДЕЛЬНОЙ пометкой, а не той же, что правленый: «изменён» про текст,
+    // «удалён» — про то, что перед человеком след, а не действующая реплика.
+    let mark = if comment.deleted {
+        " (удалён)"
+    } else if comment.edited_at.is_some() {
         " (изменён)"
     } else {
         ""
@@ -1947,7 +1957,7 @@ fn comment_highlight(theme: crate::tui::theme::Theme) -> Style {
 /// панели или за край экрана. Многоточие ставится, только если что-то действительно отрезали —
 /// «обрывок без знака» читается как опечатка.
 fn card_hint(area: ratatui::layout::Rect, theme: crate::tui::theme::Theme) -> Line<'static> {
-    const HINT: &str = " m — комментарий, 1-5 — правка, e — узел, Esc — назад ";
+    const HINT: &str = " m — комментарий, 1-5 — правка, x — удалить, e — узел, Esc — назад ";
     let room = usize::from(area.width.saturating_sub(2)).max(1);
     let text: String = if text::cells(HINT) <= room {
         HINT.to_string()
@@ -2703,6 +2713,7 @@ mod tests {
                 author: "hermes".to_string(),
                 text: "первый комментарий, длинный настолько, что переносится".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
+                deleted: false,
             },
             app::Comment {
                 id: 1,
@@ -2711,6 +2722,7 @@ mod tests {
                 author: "hermes".to_string(),
                 text: "второй".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
+                deleted: false,
             },
         ];
 
@@ -2775,6 +2787,7 @@ mod tests {
             author: "hermes".to_string(),
             text: "исправлено".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+            deleted: false,
         };
         let (lines, _) = comment_lines(
             &edited,
@@ -2795,6 +2808,7 @@ mod tests {
             author: "hermes".to_string(),
             text: "как было".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+            deleted: false,
         };
         let (lines, _) = comment_lines(
             &clean,
@@ -2821,6 +2835,7 @@ mod tests {
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+            deleted: false,
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2858,6 +2873,7 @@ mod tests {
             author: "hermes".to_string(),
             text: String::new(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+            deleted: false,
         };
         let (lines, _) = comment_lines(
             &comment,
@@ -2907,6 +2923,7 @@ mod tests {
             author: "hermes".to_string(),
             text: text.to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
+            deleted: false,
         }];
         app
     }
