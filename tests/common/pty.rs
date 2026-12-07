@@ -41,6 +41,9 @@ pub struct Pty {
     /// потому что мастер-дескриптор блокирующий, и чтение из теста остановило бы сам тест.
     sink: Arc<Mutex<Vec<u8>>>,
     reader: Option<JoinHandle<()>>,
+    /// Путь ведомой стороны: по нему тест может прочитать режим терминала, в котором живёт
+    /// процесс, и сказать, почему клавиша не дошла.
+    slave: String,
     /// Размер, выставленный сейчас; тест называет его в сообщении о поломке.
     size: (u16, u16),
 }
@@ -98,8 +101,14 @@ impl Pty {
             child,
             sink,
             reader: Some(reader),
+            slave: slave_path,
             size: (cols, rows),
         }
+    }
+
+    /// Путь ведомой стороны pty.
+    pub fn slave_path(&self) -> Option<String> {
+        Some(self.slave.clone())
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -113,6 +122,18 @@ impl Pty {
         self.size = (cols, rows);
         let pid = Pid::from_raw(self.child.id() as i32).expect("номер процесса не ноль");
         kill_process(pid, Signal::WINCH).expect("SIGWINCH доставлен");
+    }
+
+    /// Одно нажатие с паузой после него.
+    ///
+    /// Пауза нужна не «на всякий случай», а из-за того, как `crossterm` разбирает ввод: одиночный
+    /// `0x1B` он не отличает от начала последовательности `ESC [`, и пока в буфере не кончится
+    /// ввод, держит байт как возможный префикс. Если следующий байт приходит сразу — Esc
+    /// проглатывается как начало чужой последовательности, и клавиша «не работает». Живой человек
+    /// между нажатиями делает паузу в десятки миллисекунд; тест обязан делать то же.
+    pub fn press(&mut self, bytes: &[u8]) {
+        self.send(bytes);
+        std::thread::sleep(Duration::from_millis(120));
     }
 
     /// Нажатия и любые байты — как будто их набрали в терминале.
@@ -152,6 +173,19 @@ impl Pty {
             std::thread::sleep(Duration::from_millis(20));
         }
         self.text().contains(needle)
+    }
+
+    /// Ждёт, пока подстрока исчезнет из вывода. Нужна там, где проверяется ВЫХОД из режима: по
+    /// одному росту вывода «закрылось» от «перерисовалось с тем же текстом» не отличить.
+    pub fn wait_until_gone(&self, needle: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if !self.text().contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !self.text().contains(needle)
     }
 
     /// Ждёт, пока вывода станет больше, чем было: так проверяется, что экран ПЕРЕРИСОВАЛСЯ, а не

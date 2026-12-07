@@ -182,6 +182,60 @@ fn the_terminal_is_restored_after_resizes() {
     assert!(status.success(), "выход с кодом {status}");
 }
 
+/// Клик мышью в редакторе доходит до экрана через настоящий терминал.
+///
+/// Проверяется живьём, потому что мышь приходит не байтом клавиши, а SGR-последовательностью
+/// `ESC [ < 0 ; x ; y M`, и разбирает её crossterm: если последовательность собрана неверно, экран
+/// молча ничего не сделает, а юнит-тест с готовым `MouseEvent` этого не покажет.
+#[test]
+fn a_mouse_click_reaches_the_editor() {
+    let db = init("click");
+    let mut app = screen(&db, 140, 40);
+    assert!(app.wait_for("проекты", Duration::from_secs(15)));
+
+    // Форма создания, поле «описание», встроенный редактор.
+    app.press(b"a");
+    app.press(b"\t");
+    app.press(b"\x05"); // Ctrl+E
+    assert!(
+        app.wait_for("разметка", Duration::from_secs(10)),
+        "редактор не открылся:\n{}",
+        common::pty::tail(&app.text(), 20)
+    );
+
+    // Клик в середину левой панели: строка 12, столбец 60. Координаты в SGR считаются от единицы.
+    // Нажатие и отпускание — одной порцией: последовательность мыши разбирается целиком, и пауза
+    // между ними ничего не даёт.
+    let before = app.len();
+    app.send(b"\x1b[<0;60;12M\x1b[<0;60;12m");
+    assert!(
+        app.wait_for_growth(before, Duration::from_secs(10)),
+        "клик мышью не вызвал кадр:\n{}",
+        common::pty::tail(&app.text(), 20)
+    );
+    assert!(
+        app.status().is_none(),
+        "экран вышел после клика мышью:\n{}",
+        common::pty::tail(&app.text(), 20)
+    );
+
+    // Esc возвращает в форму: текст не менялся, подтверждения нет.
+    app.press(b"\x1b");
+    let before = app.len();
+    app.press(b"\t"); // Tab в форме переключает поле — признак, что мы снова в форме
+    assert!(
+        app.wait_for_growth(before, Duration::from_secs(10)),
+        "после Esc от редактора не осталось живого экрана:\n{}",
+        common::pty::tail(&app.text(), 20)
+    );
+
+    // Форма перехватывает печатные знаки: `q` в ней — буква в поле, а не выход. Сначала Esc
+    // закрывает форму (значения не менялись — подтверждения нет), и только потом `q`.
+    app.press(b"\x1b");
+    let (status, _) = app.quit(Duration::from_secs(20));
+    assert!(status.success(), "выход с кодом {status}");
+}
+
 /// Клавиши работают после смены размера: обработчик событий не должен потерять ввод, пока
 /// терминал перестраивается.
 #[test]

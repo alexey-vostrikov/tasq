@@ -165,6 +165,26 @@ impl Buffer {
         }
     }
 
+    /// Поставить курсор по клику: строка и клетка от начала видимой области.
+    ///
+    /// Строка зажимается в текст — клик ниже последней строки ставит в конец последней. Столбец
+    /// переводится из клеток в графемы: сдвиг и ширина на экране считаются клетками, а курсор
+    /// живёт в графемах.
+    pub fn place(&mut self, row: usize, cells: usize) {
+        self.group = None;
+        if row >= self.lines.len() {
+            // Клик ниже текста — это «в конец»: держать его на той клетке, куда случайно попала
+            // рука, значило бы поставить курсор в середину чужой строки.
+            self.row = self.lines.len() - 1;
+            self.col = self.line_len();
+            return;
+        }
+        self.row = row;
+        let line = &self.lines[self.row];
+        let (count, _) = text::graphemes_within(line, cells);
+        self.col = count;
+    }
+
     /// Клавиша. Возвращает, что с вводом делать дальше.
     pub fn press(&mut self, key: Key) -> Outcome {
         match key {

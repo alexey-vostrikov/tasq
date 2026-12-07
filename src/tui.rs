@@ -815,7 +815,8 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     // это отдельная работа с координатами ввода, и делать её наполовину хуже, чем не делать.
     match app.state.mode {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
-        model::Mode::Editor => draw_editor(frame, app, content, &status),
+        // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
+        model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
         model::Mode::Node => hits.absorb(draw_card(frame, app, content, &status)),
         _ => match app.state.view {
@@ -1345,10 +1346,11 @@ fn draw_editor(
     app: &app::App,
     area: ratatui::layout::Rect,
     status: &Status,
-) {
+) -> Hits {
+    let mut hits = Hits::default();
     let theme = app.theme;
     let Some(buffer) = &app.editor else {
-        return;
+        return hits;
     };
     let [body, hint] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
     // На узком экране два столбца дают по сорок знаков — по такому не пишут и не читают. Там
@@ -1365,9 +1367,11 @@ fn draw_editor(
         (body, None)
     };
     if preview_only {
+        // Предпросмотр — не текст: ставить по нему курсор значило бы угадывать, какой исходный
+        // знак нарисован в этой клетке. Клик по нему не делает ничего.
         draw_preview(frame, app, left, " разметка · Ctrl+P — текст ");
         draw_editor_hint(frame, app, hint);
-        return;
+        return hits;
     }
     // Номера строк отнимают у текста свою ширину: без этого длинная строка уезжала бы под них.
     let gutter = line_numbers_width(buffer.lines().len());
@@ -1445,7 +1449,28 @@ fn draw_editor(
     if let Some(right) = right {
         draw_preview(frame, app, right, " разметка ");
     }
+    // Текстовая область — внутренняя часть рамки за номерами строк. Клик по номерам попадает сюда
+    // же: ставить курсор в начало строки по клику на её номер — обычное дело.
+    let text_area = ratatui::layout::Rect {
+        x: left.x + 1,
+        y: left.y + 1,
+        width: left.width.saturating_sub(2),
+        height: left.height.saturating_sub(2),
+    };
+    if text_area.width > 0 && text_area.height > 0 {
+        hits.add(
+            text_area,
+            Hit::EditorText {
+                // Номер плюс пробел после него: текст начинается за ними обоими.
+                text_x: left.x + 1 + gutter as u16 + 1,
+                top: left.y + 1,
+                scroll: buffer.scroll(),
+                left: buffer.left(),
+            },
+        );
+    }
     draw_editor_hint(frame, app, hint);
+    hits
 }
 
 /// Правая панель редактора: разметка, собранная тем же кодом, что и карточка.

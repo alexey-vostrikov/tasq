@@ -1206,6 +1206,22 @@ impl App {
                     self.last_click = None;
                 }
                 match hit {
+                    // Клик по тексту редактора ставит курсор туда, куда указали. Строка и столбец
+                    // считаются от видимой области: карта кадра помнит сдвиги, а не позицию текста.
+                    Some(super::hits::Hit::EditorText {
+                        text_x,
+                        top,
+                        scroll,
+                        left,
+                    }) => {
+                        let row = scroll + usize::from(mouse.row.saturating_sub(top));
+                        // Клик левее текста (по номерам строк) ставит в начало строки.
+                        let cells = usize::from(mouse.column.saturating_sub(text_x));
+                        if let Some(buffer) = self.editor.as_mut() {
+                            buffer.place(row, left + cells);
+                        }
+                        Outcome::Redraw
+                    }
                     Some(super::hits::Hit::Project(index)) => self.select_project(index),
                     Some(super::hits::Hit::Column(column)) => {
                         self.state.focus = model::Focus::Board;
@@ -2082,6 +2098,84 @@ mod tests {
                 app.hits = crate::tui::draw(frame, app);
             })
             .expect("draw");
+    }
+
+    /// Клик по тексту редактора ставит курсор туда, куда указали.
+    ///
+    /// Проверяется через настоящий кадр: попадание строит отрисовка, и без неё тест сверял бы
+    /// координаты, которых на экране нет.
+    #[test]
+    fn a_click_places_the_caret_where_it_landed() {
+        let (mut app, _terminal) = drawn_editor("первая строка\nвторая\nтретья");
+
+        let (text_x, top) = editor_hit(&app).expect("попадание редактора есть в кадре");
+        // Четвёртая клетка второй текстовой строки: «втор|ая» — курсор после четвёртой графемы.
+        app.step(Event::Mouse(mouse_click(text_x + 4, top + 1)));
+        let buffer = app.editor.as_ref().expect("буфер");
+        assert_eq!(buffer.row(), 1, "клик попал не во вторую строку");
+        assert_eq!(buffer.col(), 4, "курсор встал не на четвёртую графему");
+        assert!(
+            app.state.mode == model::Mode::Editor,
+            "клик закрыл редактор"
+        );
+    }
+
+    /// Клик ниже последнего текста ставит курсор в конец последней строки, клик по номерам
+    /// строк — в начало строки. Промах не оставляет курсор там, где он был.
+    #[test]
+    fn clicks_outside_the_text_land_on_a_sensible_edge() {
+        let (mut app, _terminal) = drawn_editor("первая\nвторая");
+
+        let (text_x, top) = editor_hit(&app).expect("попадание редактора есть в кадре");
+        // Далеко ниже текста: курсор остаётся в тексте, в конце последней строки.
+        app.step(Event::Mouse(mouse_click(text_x + 2, top + 20)));
+        let buffer = app.editor.as_ref().expect("буфер");
+        assert_eq!(buffer.row(), 1, "курсор ушёл за последнюю строку");
+        assert_eq!(buffer.col(), 6, "курсор не в конце последней строки");
+
+        // Левее текста, по номерам строк: начало той строки, на которой кликнули.
+        app.step(Event::Mouse(mouse_click(text_x - 1, top)));
+        let buffer = app.editor.as_ref().expect("буфер");
+        assert_eq!(
+            (buffer.row(), buffer.col()),
+            (0, 0),
+            "клик по номеру не дал начала строки"
+        );
+    }
+
+    /// Экран с открытым редактором и нарисованным кадром: попадания ставит только отрисовка.
+    fn drawn_editor(text: &str) -> (App, ratatui::Terminal<ratatui::backend::TestBackend>) {
+        let mut app = App::new(crate::overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        });
+        app.state.fields = vec![model::Field {
+            label: "описание",
+            value: text.to_string(),
+        }];
+        app.state.field = 0;
+        app.open_editor();
+        // Широкое окно: на узком редактор показывает только предпросмотр, а клик по собранной
+        // разметке курсор не ставит — там его и не должно быть.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 30)).expect("terminal");
+        redraw(&mut app, &mut terminal);
+        (app, terminal)
+    }
+
+    /// Первое попадание редактора в кадре: левый край текста и верхняя видимая строка.
+    fn editor_hit(app: &App) -> Option<(u16, u16)> {
+        (0..30u16).find_map(|y| {
+            (0..160u16).find_map(|x| match app.hits.find(x, y) {
+                Some(crate::tui::Hit::EditorText { text_x, top, .. }) => Some((text_x, top)),
+                _ => None,
+            })
+        })
     }
 
     /// Клик по полосе прокрутки переносит окно на это место.
