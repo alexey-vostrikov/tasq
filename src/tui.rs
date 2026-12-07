@@ -756,6 +756,9 @@ fn frame_height_for(app: &app::App) -> u16 {
     let needed = match app.state.mode {
         model::Mode::Form | model::Mode::Note => 4 + app.state.fields.len() as u16 + 6,
         model::Mode::Filter => 4 + app.state.fields.len() as u16 + 5,
+        // Держатели — строка на аренду плюс рамка и подсказка; ниже пяти строк панель
+        // превращалась бы в одну строку заголовка.
+        model::Mode::Holdings => 4 + app.holdings.len() as u16 + 5,
         // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
         // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
         model::Mode::Editor => 20,
@@ -817,6 +820,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     match app.state.mode {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
         model::Mode::Filter => draw_filter(frame, app, content, &status),
+        model::Mode::Holdings => draw_holdings(frame, app, content, &status),
         // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
         model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
@@ -1375,6 +1379,64 @@ fn draw_form(
     );
 }
 
+/// Панель держателей: кто что держит, сколько осталось и какие ресурсы заняты.
+///
+/// Только чтение. Остаток считается от часов на каждом кадре, а не берётся из базы: аренда истекает
+/// сама, и «осталось 40 мин» обязано уменьшаться, даже если в базе ничего не произошло.
+fn draw_holdings(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let now = time::OffsetDateTime::now_utc();
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    if app.holdings.is_empty() {
+        lines.push(Line::from("  живых аренд нет").style(theme.dim_style()));
+    }
+    for (index, holding) in app.holdings.iter().enumerate() {
+        let resources = if holding.reservations.is_empty() {
+            String::new()
+        } else {
+            format!("  ресурсы: {}", holding.reservations.join(", "))
+        };
+        let text = format!(
+            "{:<14} {:<12} осталось {:<10} попытка {}{resources}",
+            holding.dot_id,
+            holding.holder,
+            remaining(&holding.expires_at, now),
+            holding.attempt_no
+        );
+        let mut line = Line::from(text);
+        // Истёкшая аренда показывается тускло, но остаётся в списке: `holdings` отдаёт только
+        // живые, поэтому истёкшая тут — та, что истекла за время просмотра. Прятать её значило бы
+        // менять список под руками без объяснения.
+        // (Пометка отдельная от выбора: выбор — фон, состояние — цвет текста.)
+        line = if index == app.holding_row {
+            line.style(theme.selected_style())
+        } else if remaining(&holding.expires_at, now) == "истекла" {
+            line.style(theme.dim_style())
+        } else {
+            line.style(theme.text_style())
+        };
+        lines.push(line);
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border_style())
+                .title(" держатели (Enter — узел, Esc — назад) "),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
 /// Панель фильтров доски: поля, которые `ls` принимает флагами.
 ///
 /// Отдельная от формы не ради вида, а ради подсказки: `Ctrl+E` в фильтре не работает, и
@@ -1748,6 +1810,25 @@ fn age(iso: &str, now: time::OffsetDateTime) -> String {
     }
 }
 
+/// Сколько осталось до момента — словами, и «истекла» вместо отрицательного числа.
+///
+/// Считается от часов, а не от событий базы: аренда тикает сама, и остаток обязан уменьшаться на
+/// экране, даже если в базе ничего не произошло. Отрицательный остаток не печатается числом: «-3
+/// мин» читается как ошибка, а не как «аренда кончилась».
+fn remaining(iso: &str, now: time::OffsetDateTime) -> String {
+    use time::format_description::well_known::Rfc3339;
+    let Ok(then) = time::OffsetDateTime::parse(iso, &Rfc3339) else {
+        return String::new();
+    };
+    let seconds = (then - now).whole_seconds();
+    match seconds {
+        s if s <= 0 => "истекла".to_string(),
+        s if s < 60 => format!("{s} с"),
+        s if s < 3_600 => format!("{} мин", s / 60),
+        s => format!("{} ч {} мин", s / 3_600, s % 3_600 / 60),
+    }
+}
+
 /// Путь, усечённый посередине: `/srv/…/itt-1234`.
 ///
 /// Вбок путь не прокрутить: карточка рисует строку целиком. Обрезать хвост значило бы потерять
@@ -1829,7 +1910,22 @@ fn draw_card(
         .style(theme.dim_style()),
         match &row.lease_holder {
             Some(holder) => {
-                Line::from(format!("держатель {holder}")).style(Style::default().fg(theme.leased))
+                // Остаток рядом с держателем: без срока «держатель tui» не отвечает на вопрос
+                // «сколько у меня времени». Пустое значение не печатается — строка не должна
+                // заканчиваться словом «осталось».
+                let left = app
+                    .meta
+                    .lease_expires_at
+                    .as_deref()
+                    .map(|at| {
+                        format!(
+                            "   осталось {}",
+                            remaining(at, time::OffsetDateTime::now_utc())
+                        )
+                    })
+                    .unwrap_or_default();
+                Line::from(format!("держатель {holder}{left}"))
+                    .style(Style::default().fg(theme.leased))
             }
             None => Line::from("держатель -").style(theme.dim_style()),
         },

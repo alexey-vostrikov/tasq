@@ -1305,7 +1305,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("holders"),
-        tui: Some("карточка"),
+        tui: Some("держатели: j, k, Enter, Esc"),
     },
     Operation {
         tool: "tasq_import",

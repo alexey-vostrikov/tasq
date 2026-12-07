@@ -75,6 +75,11 @@ pub struct CardMeta {
     pub commented_at: Option<String>,
     /// Узел мягко удалён: карточка говорит это словами и не даёт с ним работать как с живым.
     pub deleted: bool,
+    /// Когда истекает живая аренда; `None` — аренды нет.
+    ///
+    /// Нужен карточке, чтобы показать остаток: «держатель tui» без срока не отвечает на вопрос
+    /// «сколько у меня времени». Считается от часов, а не от базы — аренда тикает сама.
+    pub lease_expires_at: Option<String>,
 }
 
 pub struct App {
@@ -161,6 +166,15 @@ pub struct App {
     pub move_preview: Option<String>,
     /// Новый родитель, выбранный в поиске и ждущий подтверждения.
     pub move_to: Option<String>,
+    /// Живые аренды проекта — то, что показывает панель `H`.
+    ///
+    /// Читается заново каждый раз, когда панель открывают, и на каждом перечитывании, пока она
+    /// открыта: аренда истекает по часам, а не по событию базы, и «сколько осталось» обязан
+    /// уменьшаться на экране без чужой записи.
+    pub holdings: Vec<crate::lease::Holding>,
+    /// Курсор панели держателей. Отдельно от `state.row`: это другой список, и общий номер
+    /// означал бы, что движение в одном двигает другой.
+    pub holding_row: usize,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -253,6 +267,8 @@ impl App {
             link_from: None,
             move_preview: None,
             move_to: None,
+            holdings: Vec::new(),
+            holding_row: 0,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -494,6 +510,7 @@ impl App {
                 worktree: node.worktree,
                 commented_at: None,
                 deleted: node.deleted_at.is_some(),
+                lease_expires_at: node.lease_expires_at.clone(),
             };
         }
         // Ошибка чтения панели не должна ломать доску: панель — удобство, а доска — работа.
@@ -1356,6 +1373,21 @@ impl App {
                         }
                         if intent == Intent::ChangeStatus {
                             self.prepare_statuses();
+                        }
+                        // Панель держателей — свой список со своим курсором: `j`/`k` двигают ЕЁ
+                        // строку, а не доску под ней. Перехват здесь, потому что модель на
+                        // `MoveDown` двигает доску сама и до исполнения намерение не доходит.
+                        if self.state.mode == model::Mode::Holdings
+                            && matches!(
+                                intent,
+                                Intent::MoveDown
+                                    | Intent::MoveUp
+                                    | Intent::Open
+                                    | Intent::Cancel
+                                    | Intent::Back
+                            )
+                        {
+                            return Outcome::Act(intent);
                         }
                         // `r` на удалённом узле возвращает его. Перехват здесь, а не в `perform`:
                         // модель на `Release` открывает экран исхода, и до действия намерение не
@@ -2272,6 +2304,64 @@ impl App {
                     "удалённые скрыты"
                 };
                 return self.reload(conn, project, shown);
+            }
+            Intent::HoldingsOpen => {
+                match crate::lease::holdings(&*conn, project) {
+                    Ok(list) => {
+                        self.holdings = list;
+                        self.holding_row = 0;
+                        self.state.back_to = Some(Mode::Board);
+                        self.state.mode = Mode::Holdings;
+                        if self.holdings.is_empty() {
+                            self.say("живых аренд в проекте нет");
+                        }
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::Open if self.state.mode == Mode::Holdings => {
+                // Enter на панели ведёт на узел: держателя видно, а что за работа — нет, и
+                // второй экран ради одного перехода был бы лишним.
+                let target = self
+                    .holdings
+                    .get(self.holding_row)
+                    .map(|h| h.dot_id.clone());
+                match target {
+                    Some(dot) if self.select_by_id(&dot) => {
+                        self.state.mode = Mode::Node;
+                        self.state.back_to = Some(Mode::Board);
+                        if let Err(err) = self.reload_card(&*conn, project) {
+                            self.fail(describe(&err));
+                        }
+                    }
+                    Some(dot) => self.fail(format!("{dot} нет на доске: он закрыт фильтром")),
+                    None => self.fail("в панели ничего не выбрано"),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::Back if self.state.mode == Mode::Holdings => {
+                self.state.mode = Mode::Board;
+                self.state.back_to = None;
+                self.holdings.clear();
+                return Outcome::Redraw;
+            }
+            Intent::Cancel if self.state.mode == Mode::Holdings => {
+                self.state.mode = Mode::Board;
+                self.state.back_to = None;
+                self.holdings.clear();
+                return Outcome::Redraw;
+            }
+            Intent::MoveDown if self.state.mode == Mode::Holdings => {
+                if !self.holdings.is_empty() {
+                    let last = self.holdings.len() - 1;
+                    self.holding_row = (self.holding_row + 1).min(last);
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveUp if self.state.mode == Mode::Holdings => {
+                self.holding_row = self.holding_row.saturating_sub(1);
+                return Outcome::Redraw;
             }
             Intent::FilterOpen => {
                 self.open_filter();

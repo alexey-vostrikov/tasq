@@ -382,6 +382,92 @@ fn claiming_from_the_board_matches_the_cli() {
     );
 }
 
+/// Панель держателей показывает то же, что `tasq holders`: те же узлы и держатели.
+///
+/// Держателей берут на ОБЕИХ базах одним кодом, но сверяется не вызов библиотеки, а то, что попало
+/// в панель: `H` мог бы прочитать `lease::holdings` и потерять половину строк на своём отборе, и
+/// экранный тест внутри `App` этого не увидел бы.
+#[test]
+fn the_holders_panel_matches_the_holders_command() {
+    let screen_dir = temp_dir("hold-screen");
+    let cli_dir = temp_dir("hold-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    let mut tokens = Vec::new();
+    for reference in ["PAR-1", "PAR-2"] {
+        let lease = tasq::lease::claim(
+            &mut conn,
+            &project,
+            reference,
+            &tasq::lease::ClaimRequest::new("agent-a"),
+        )
+        .expect("claim");
+        tokens.push(lease.token);
+    }
+    // База CLI наполняется тем же кодом: иначе сравнение ловило бы разницу фикстур.
+    {
+        let db = cli_dir.join(".tasq").join("tasq.db");
+        let mut cli_conn = tasq::db::open(&db).expect("open");
+        let cli_project = tasq::project::first_project(&cli_conn).expect("project");
+        for reference in ["PAR-1", "PAR-2"] {
+            tasq::lease::claim(
+                &mut cli_conn,
+                &cli_project,
+                reference,
+                &tasq::lease::ClaimRequest::new("agent-a"),
+            )
+            .expect("claim");
+        }
+    }
+
+    app.perform(&mut conn, &project, Intent::HoldingsOpen);
+    assert_eq!(app.state.mode, Mode::Holdings, "панель не открылась");
+    let from_screen: Vec<(String, String)> = app
+        .holdings
+        .iter()
+        .map(|holding| (holding.dot_id.clone(), holding.holder.clone()))
+        .collect();
+
+    let (code, stdout, stderr) = run(&cli_dir, &["holders", "--json"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let from_cli: Vec<(String, String)> = value
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|row| {
+            (
+                row["dot_id"].as_str().expect("dot_id").to_string(),
+                row["holder"].as_str().expect("holder").to_string(),
+            )
+        })
+        .collect();
+
+    assert_eq!(from_screen, from_cli, "панель разошлась с `tasq holders`");
+    assert_eq!(app.holdings.len(), 2, "панель потеряла аренду");
+
+    // Отрицательный прогон: освобождённая аренда обязана исчезнуть из панели. Без него проверка
+    // выше проходила бы и на панели, которая читает аренды один раз и больше никогда.
+    tasq::lease::release(
+        &mut conn,
+        &project,
+        &tokens[0],
+        tasq::lease::Outcome::Released,
+        None,
+        None,
+        false,
+    )
+    .expect("release");
+    app.perform(&mut conn, &project, Intent::HoldingsOpen);
+    assert_eq!(
+        app.holdings.len(),
+        1,
+        "освобождённая аренда осталась на панели"
+    );
+}
+
 /// Фильтр доски и `ls` с теми же условиями дают один набор адресов.
 ///
 /// Это то же правило, что проверено внутри `App` (33.7), но здесь оно проверено ЧЕРЕЗ CLI: раньше

@@ -35,7 +35,7 @@
 | `tasq_export` | `export` | full, migration | нет: файловая операция; CLI по замыслу |
 | `tasq_graph` | `dep graph` | full, core, agent, read-only | нет: mermaid-граф в TUI не рисуется по замыслу: списки блокеров карточка показывает разделами, сам граф остаётся в CLI |
 | `tasq_history` | `history` | full, agent, read-only | нет: истории узла на экране нет; план TASQDEV-33.6 |
-| `tasq_holdings` | `holders` | full, core, agent, read-only | карточка |
+| `tasq_holdings` | `holders` | full, core, agent, read-only | держатели: j, k, Enter, Esc |
 | `tasq_import` | `import` | full, migration | нет: файловая операция; CLI по замыслу |
 | `tasq_init` | `init` | full, agent, migration | нет: создание базы и проекта; CLI по замыслу |
 | `tasq_link` | `dep add` | full, core, agent | карточка: l |
