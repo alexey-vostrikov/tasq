@@ -20,6 +20,7 @@ pub mod error;
 pub mod git;
 pub mod history;
 pub mod lease;
+pub mod lint;
 pub mod mcp;
 pub mod meta;
 pub mod metrics;

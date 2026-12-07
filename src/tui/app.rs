@@ -557,31 +557,37 @@ impl App {
             }
             super::editor::Outcome::Accept => {
                 let text = buffer.text();
-                // Правка комментария пишется в базу сразу: у неё нет «поля формы», которое надо
-                // заполнить, и откладывать запись до Enter формы значило бы держать правку в
-                // памяти экрана, где её никто не видит.
-                if let Some(id) = self.editor_comment {
-                    if text.trim().is_empty() {
-                        self.fail("пустой комментарий не сохраняется: удалять надо отдельно");
-                        return;
+                // Разметка проверяется ДО записи, но не запрещает её: замечание — предупреждение с
+                // подтверждением. Текст задачи — содержимое, а не конфигурация, и ронять сохранение
+                // значило бы вынуждать обходить линтер.
+                // `conn` здесь уже ссылка: лишнее `&` клиппи считает лишним заимствованием.
+                let exists = |dot: &str| crate::node::resolve(conn, project, dot).is_ok();
+                let findings = crate::lint::lint(&text, Some(&exists));
+                if !findings.is_empty() {
+                    // Курсор встаёт на первое замечание сразу: если человек откажется сохранять,
+                    // он окажется там, где править.
+                    if let Some(first) = findings.first()
+                        && let Some(buffer) = self.editor.as_mut()
+                    {
+                        buffer.place(first.line.saturating_sub(1), 0);
                     }
-                    let result = crate::comment::edit(conn, project, id, text.trim_end(), "tui");
-                    match result {
-                        Ok(_) => self.close_editor(Some("комментарий".to_string())),
-                        Err(err) => self.fail(describe(&err)),
-                    }
+                    let first = findings.first().map(|finding| {
+                        format!(
+                            "строка {}: {}: {}",
+                            finding.line, finding.rule, finding.message
+                        )
+                    });
+                    self.info(format!(
+                        "{} замечан(ий) к разметке; {} — y сохранит, n вернёт в текст",
+                        findings.len(),
+                        first.unwrap_or_default()
+                    ));
+                    self.state.back_to = Some(Mode::Editor);
+                    self.state.pending = Some(Intent::EditorAcceptAnyway);
+                    self.state.mode = Mode::Confirm;
                     return;
                 }
-                let label = self.editor_field.clone().unwrap_or_default();
-                if let Some(field) = self
-                    .state
-                    .fields
-                    .iter_mut()
-                    .find(|field| field.label == label)
-                {
-                    field.value = text;
-                }
-                self.close_editor(Some(label));
+                self.save_editor_text(conn, project);
             }
             super::editor::Outcome::Cancel => {
                 // Esc без правок закрывает сразу: спрашивать «точно?» там, где терять нечего, —
@@ -601,6 +607,44 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Записывает текст редактора туда, откуда он открыт: в поле формы или в комментарий.
+    ///
+    /// Отдельным методом, потому что путей к записи два — обычный `Ctrl+S` и подтверждённый после
+    /// замечаний линтера, — и второй не должен повторять разбор «куда писать».
+    fn save_editor_text(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+    ) {
+        let Some(text) = self.editor.as_ref().map(|buffer| buffer.text()) else {
+            return;
+        };
+        // Правка комментария пишется в базу сразу: у неё нет «поля формы», которое надо заполнить,
+        // и откладывать запись до Enter формы значило бы держать правку в памяти экрана, где её
+        // никто не видит.
+        if let Some(id) = self.editor_comment {
+            if text.trim().is_empty() {
+                self.fail("пустой комментарий не сохраняется: удалять надо отдельно");
+                return;
+            }
+            match crate::comment::edit(conn, project, id, text.trim_end(), "tui") {
+                Ok(_) => self.close_editor(Some("комментарий".to_string())),
+                Err(err) => self.fail(describe(&err)),
+            }
+            return;
+        }
+        let label = self.editor_field.clone().unwrap_or_default();
+        if let Some(field) = self
+            .state
+            .fields
+            .iter_mut()
+            .find(|field| field.label == label)
+        {
+            field.value = text;
+        }
+        self.close_editor(Some(label));
     }
 
     /// Закрывает редактор. `saved` — название поля, куда вернулся текст, или `None` при отмене.
@@ -1676,6 +1720,10 @@ impl App {
             }
             Intent::EditorDiscard => {
                 self.close_editor(None);
+                return Outcome::Redraw;
+            }
+            Intent::EditorAcceptAnyway => {
+                self.save_editor_text(conn, project);
                 return Outcome::Redraw;
             }
             Intent::Editor(key) => {
@@ -4213,6 +4261,66 @@ mod tests {
         assert!(
             app.comments[0].edited_at.is_some(),
             "карточка не знает, что комментарий правили"
+        );
+    }
+
+    /// Замечание линтера — предупреждение, а не запрет: Ctrl+S спрашивает, `y` сохраняет, `n`
+    /// возвращает в текст и ставит курсор на первое замечание.
+    #[test]
+    fn a_lint_finding_asks_before_saving_and_can_be_overridden() {
+        let (mut conn, project) = simple("lint-warn");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-lint");
+        app.open_create();
+        app.state.apply(model::Intent::Type('x')); // название, чтобы узел прошёл валидацию
+        app.state.apply(model::Intent::FieldNext);
+        assert_eq!(app.state.fields[app.state.field].label, "описание");
+        app.perform(&mut conn, &project, Intent::EditText);
+
+        // Незакрытый блок кода — замечание есть, и оно на второй строке.
+        for c in "первая\n```\nкод".chars() {
+            let key = if c == '\n' {
+                model::Key::Enter
+            } else {
+                model::Key::Char(c)
+            };
+            app.perform(&mut conn, &project, Intent::Editor(key));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
+
+        assert_eq!(
+            app.state.mode,
+            Mode::Confirm,
+            "замечание не спросило подтверждения"
+        );
+        let message = app.message.clone().unwrap_or_default();
+        assert!(message.contains("замечан"), "{message}");
+        assert!(message.contains("unclosed-fence"), "{message}");
+        // Курсор уже на замечании: отказ вернёт человека туда, где править.
+        assert_eq!(
+            app.editor.as_ref().map(|buffer| buffer.row()),
+            Some(1),
+            "курсор не встал на строку замечания"
+        );
+
+        // Отказ: возвращаемся в редактор, поле не переписано.
+        app.state.apply(model::Intent::Cancel);
+        assert_eq!(app.state.mode, Mode::Editor);
+        assert_eq!(app.field("описание"), Some(""));
+
+        // Согласие: текст ложится в поле как есть.
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
+        app.state.apply(model::Intent::Confirm);
+        app.perform(&mut conn, &project, Intent::EditorAcceptAnyway);
+        assert_eq!(
+            app.state.mode,
+            Mode::Form,
+            "после согласия не вернулись в форму"
+        );
+        assert_eq!(
+            app.field("описание"),
+            Some("первая\n```\nкод"),
+            "текст записан не тот"
         );
     }
 

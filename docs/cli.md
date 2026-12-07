@@ -242,6 +242,18 @@ tasq archive [ОПЦИИ]
 | `--status` | `STATUS` | — | Archive every node in this effective status (only the topmost node of each subtree) |
 | `--dry-run` | — | — | Only show what would be archived; change nothing |
 
+## `lint`
+
+Check a text for markdown that will not render: fences, tables, headings, dangling addresses
+
+```
+tasq lint [ОПЦИИ]
+```
+
+| флаг | значение | по умолчанию | описание |
+| --- | --- | --- | --- |
+| `--text` | `TEXT` | — | Check this text instead (the project still comes from the database) |
+
 ## `log`
 
 Show recent activity

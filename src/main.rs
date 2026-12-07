@@ -14,6 +14,7 @@ use tasq::edge;
 use tasq::error::{Error, Result};
 use tasq::git;
 use tasq::lease;
+use tasq::lint;
 use tasq::mcp;
 use tasq::metrics;
 use tasq::node::{self, Filter, NewNode, Node, Patch};
@@ -339,6 +340,14 @@ enum Command {
         /// Only show what would be archived; change nothing
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Check a text for markdown that will not render: fences, tables, headings, dangling addresses
+    Lint {
+        /// Node whose description to check
+        reference: Option<String>,
+        /// Check this text instead (the project still comes from the database)
+        #[arg(long, value_name = "TEXT")]
+        text: Option<String>,
     },
     /// Show recent activity
     Log {
@@ -697,6 +706,7 @@ impl Command {
             Command::Rm { .. } => "rm",
             Command::Restore { .. } => "restore",
             Command::Archive { .. } => "archive",
+            Command::Lint { .. } => "lint",
             Command::Log { .. } => "log",
             Command::History { .. } => "history",
             Command::Claim { .. } => "claim",
@@ -2640,6 +2650,53 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     Ok(ExitCode::SUCCESS)
                 }
             }
+        }
+
+        // Проверка текста перед записью. Кода возврата мало: агент читает замечания, а человек —
+        // номер строки, поэтому печатается и то и другое, а код 1 значит «есть замечания».
+        Command::Lint { reference, text } => {
+            let (conn, project) = match reference.as_deref() {
+                Some(reference) => {
+                    open_ref_reading(cli.db.as_deref(), cli.project.as_deref(), reference)?
+                }
+                None => open_reading(cli.db.as_deref(), cli.project.as_deref())?,
+            };
+            let body = match (text.as_deref(), reference.as_deref()) {
+                (Some(text), Some(_)) | (Some(text), None) => text.to_string(),
+                (None, Some(reference)) => node::resolve(&conn, &project, reference)?
+                    .description
+                    .unwrap_or_default(),
+                (None, None) => {
+                    use std::io::Read;
+                    let mut buffer = String::new();
+                    std::io::stdin().read_to_string(&mut buffer)?;
+                    buffer
+                }
+            };
+            // Ссылки проверяются по базе: адрес, которого нет, — это опечатка, а не стиль.
+            let exists = |dot: &str| node::resolve(&conn, &project, dot).is_ok();
+            let findings = lint::lint(&body, Some(&exists));
+            if cli.json {
+                print_json(&serde_json::json!({
+                    "findings": findings,
+                    "count": findings.len(),
+                }));
+            } else if findings.is_empty() {
+                println!("разметка чистая");
+            } else {
+                for finding in &findings {
+                    println!(
+                        "строка {}: {}: {}",
+                        finding.line, finding.rule, finding.message
+                    );
+                }
+                println!("замечаний: {}", findings.len());
+            }
+            Ok(if findings.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
 
         Command::Log {
