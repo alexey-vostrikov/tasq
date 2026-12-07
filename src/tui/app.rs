@@ -667,8 +667,12 @@ impl App {
     /// Открывает форму создания узла.
     ///
     /// Поля фиксированы и идут в порядке, в котором человек о них думает: название, описание,
-    /// приоритет, срок. Остальные поля `tasq add` (вес, оценка, ветка) в форме не нужны: их
+    /// приоритет, срок, оценка. Остальные поля `tasq add` (вес, ветка) в форме не нужны: их
     /// ставят скриптом или один раз, а не при создании на ходу.
+    ///
+    /// Оценка в форме есть потому, что без неё задача, заведённая на экране, не берётся в
+    /// работу: гейт стоит на захвате (`ESTIMATE_REQUIRED`), и создавать узел, который нельзя
+    /// начать, экран не должен.
     pub fn open_create(&mut self) {
         self.state.fields = vec![
             model::Field {
@@ -685,6 +689,10 @@ impl App {
             },
             model::Field {
                 label: "срок",
+                value: String::new(),
+            },
+            model::Field {
+                label: "оценка, ч",
                 value: String::new(),
             },
         ];
@@ -760,6 +768,15 @@ impl App {
             model::Field {
                 label: "срок",
                 value: node.due_date.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "оценка, ч",
+                // Число без хвоста «.0»: ноль — это ответ «не оценивали», и он должен читаться
+                // как ноль, а не как дробь.
+                value: node
+                    .estimated_hours
+                    .map(|hours| format!("{hours}"))
+                    .unwrap_or_default(),
             },
             model::Field {
                 label: "worktree",
@@ -1425,6 +1442,7 @@ impl App {
         let description = self.field("описание").unwrap_or_default().to_string();
         let priority = self.field("приоритет").unwrap_or_default().to_string();
         let due = self.field("срок").unwrap_or_default().to_string();
+        let estimate_text = self.field("оценка, ч").unwrap_or_default().to_string();
         let worktree = self.field("worktree").unwrap_or_default().to_string();
         let text = self.field("текст").unwrap_or_default().to_string();
 
@@ -1452,6 +1470,18 @@ impl App {
         let description = Some(description.as_str()).filter(|text| !text.trim().is_empty());
         let due = Some(due.as_str()).filter(|text| !text.trim().is_empty());
         let priority = Some(priority.as_str()).filter(|text| !text.trim().is_empty());
+        // Оценка вводится текстом, поэтому разбирается здесь; отказ называет то же поле, что
+        // человек видит в форме. Пустое — «не задана» при создании и «не трогать» при правке.
+        let estimate = match estimate_text.trim() {
+            "" => None,
+            raw => Some(
+                raw.parse::<f64>()
+                    .map_err(|_| crate::error::Error::InvalidValue {
+                        field: "оценка, ч".to_string(),
+                        value: raw.to_string(),
+                    })?,
+            ),
+        };
         // Поле формы есть всегда, поэтому пустое значение значит «снять путь», а не «не трогать»;
         // `node::update` не считает изменением пустое на пустом.
         let worktree =
@@ -1472,7 +1502,7 @@ impl App {
                         description,
                         priority,
                         due_date: due,
-                        estimated_hours: None,
+                        estimated_hours: estimate,
                         weight: None,
                         source_ref: None,
                         branch: None,
@@ -1496,6 +1526,7 @@ impl App {
                         description,
                         priority,
                         due_date: due,
+                        estimated_hours: estimate,
                         actor: Some("tui"),
                         ..crate::node::Patch::default()
                     },
@@ -4073,7 +4104,10 @@ mod tests {
         let mut app = App::with_session(board, "sess-form");
         app.open_create();
         assert_eq!(app.state.mode, Mode::Form);
-        assert_eq!(app.state.fields.len(), 4, "полей в форме не четыре");
+        assert_eq!(app.state.fields.len(), 5, "полей в форме не пять");
+        // Задача, а не эпик: именно на задаче работает гейт оценки, и проверка ниже имеет смысл
+        // только для неё.
+        app.form_parent = Some("EDT-1".to_string());
 
         // Вводим посимвольно, как человек: значение идёт в ТЕКУЩЕЕ поле.
         for c in "новая задача".chars() {
@@ -4082,24 +4116,68 @@ mod tests {
         app.state.apply(model::Intent::FieldNext); // описание
         app.state.apply(model::Intent::FieldNext); // приоритет
         app.state.apply(model::Intent::FieldNext); // срок: оставляем пустым
-        assert_eq!(app.state.field, 3);
+        app.state.apply(model::Intent::FieldNext); // оценка
+        assert_eq!(app.state.field, 4);
+        for c in "3".chars() {
+            app.state.apply(model::Intent::Type(c));
+        }
 
         let note = app.perform(&mut conn, &project, Intent::SubmitForm);
         assert_eq!(note, Outcome::Redraw);
         assert_eq!(app.message.as_deref(), Some("узел создан"));
         assert_eq!(app.state.mode, Mode::Board, "форма не закрылась");
 
-        let (title, description, priority, due): (String, Option<String>, String, Option<String>) =
-            conn.query_row(
-                "SELECT title, description, priority, due_date FROM nodes WHERE title = 'новая задача'",
+        let (title, description, priority, due, estimate): (
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<f64>,
+        ) = conn
+            .query_row(
+                "SELECT title, description, priority, due_date, estimated_hours
+                 FROM nodes WHERE title = 'новая задача'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .expect("созданный узел");
         assert_eq!(title, "новая задача");
         assert_eq!(description, None, "пустое описание записано строкой");
         assert_eq!(priority, "medium", "приоритет по умолчанию не сохранён");
         assert_eq!(due, None, "пустой срок записан");
+        assert_eq!(estimate, Some(3.0), "оценка из формы не попала в базу");
+
+        // Узел, заведённый на экране, обязан браться в работу: гейт оценки стоит на захвате.
+        let dot_id: String = conn
+            .query_row(
+                "SELECT p.key || '-' || n.seq FROM nodes n JOIN projects p ON p.id = n.project_id
+                 WHERE n.title = 'новая задача'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("адрес узла");
+        crate::lease::claim(
+            &mut conn,
+            &project,
+            &dot_id,
+            &crate::lease::ClaimRequest {
+                holder: "tui-test",
+                ttl_seconds: 60,
+                steal: false,
+                force: false,
+                checkpoint: None,
+                reservations: Vec::new(),
+            },
+        )
+        .expect("задача с оценкой берётся в работу");
     }
 
     /// Редактор возвращает текст в то поле, из которого открыт, и не трогает поле при отмене.

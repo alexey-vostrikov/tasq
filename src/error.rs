@@ -123,6 +123,10 @@ pub enum Error {
     #[error("node {dot_id} is {status}: claim is not allowed")]
     NodeClosed { dot_id: String, status: String },
 
+    /// Работа берётся только с оценкой: без неё не с чем сравнивать факт.
+    #[error("node {dot_id} has no estimate: a {kind} is claimed only with one")]
+    EstimateRequired { dot_id: String, kind: String },
+
     /// На узле есть живая аренда другого исполнителя.
     #[error(
         "node {dot_id} is held by {holder} until {expires_at} (attempt {attempt_no}); \
@@ -310,6 +314,7 @@ impl Error {
             Error::DescriptionLocked { .. } => "DESCRIPTION_LOCKED",
             Error::LeaseRequired => "LEASE_REQUIRED",
             Error::NodeClosed { .. } => "NODE_CLOSED",
+            Error::EstimateRequired { .. } => "ESTIMATE_REQUIRED",
             Error::ActiveAttemptExists { .. } => "ACTIVE_ATTEMPT_EXISTS",
             Error::LeaseExpired { .. } => "LEASE_EXPIRED",
             Error::NotYourAttempt => "NOT_YOUR_ATTEMPT",
@@ -354,6 +359,14 @@ impl Error {
         {
             return format!(
                 "did you mean `{similar}`? `{tool}` declares its arguments in tools/list"
+            );
+        }
+        // Отказ по оценке обязан нести готовую команду: адрес известен, и «поставь оценку»
+        // без неё отправляет читателя искать синтаксис.
+        if let Error::EstimateRequired { dot_id, .. } = self {
+            return format!(
+                "set one first: `tasq set {dot_id} --estimate 2`; \
+                 `--estimate 0` records a deliberate refusal instead of a guess"
             );
         }
         self.static_hint().to_string()
@@ -410,6 +423,8 @@ impl Error {
             }
             Error::LeaseRequired => "take a lease with `tasq claim` (M2)",
             Error::NodeClosed { .. } => "reopen the node first (tasq set --status todo --force)",
+            // Недостижимо через `hint`: команда собирается из адреса узла выше.
+            Error::EstimateRequired { .. } => "set an estimate, or record a deliberate zero",
             Error::ActiveAttemptExists { .. } => {
                 "wait for the lease to expire, renew your own token, or take it over with --steal"
             }
@@ -570,6 +585,10 @@ mod tests {
             Error::NodeClosed {
                 dot_id: "TASQ-1".to_string(),
                 status: "done".to_string(),
+            },
+            Error::EstimateRequired {
+                dot_id: "TASQ-1".to_string(),
+                kind: "task".to_string(),
             },
             Error::ActiveAttemptExists {
                 dot_id: "TASQ-1".to_string(),

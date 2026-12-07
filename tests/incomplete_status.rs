@@ -68,8 +68,22 @@ fn seeded(tag: &str) -> PathBuf {
     let dir = temp_dir(tag);
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Открытая", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Закрытая", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Открытая", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Закрытая", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
     finish(&dir, "TASQ-1.2");
     plan(&dir, "TASQ-1");
     dir
@@ -123,7 +137,14 @@ fn a_new_open_child_makes_the_epic_incomplete_again() {
         "пустой эпик выполнен"
     );
 
-    assert_eq!(run(&dir, &["add", "Позже", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Позже", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
     assert_eq!(
         show(&dir, "TASQ-1")["effective_status"],
         "incomplete",
@@ -137,7 +158,14 @@ fn a_cancelled_child_does_not_make_the_epic_incomplete() {
     let dir = temp_dir("cancelled");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Отменим", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Отменим", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
     assert_eq!(
         run(&dir, &["set", "TASQ-1.1", "--status", "cancelled"]).0,
         0

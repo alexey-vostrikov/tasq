@@ -50,7 +50,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             description: None,
             priority: None,
             due_date: None,
-            estimated_hours: None,
+            estimated_hours: Some(1.0),
             weight: None,
             source_ref: None,
             branch: None,

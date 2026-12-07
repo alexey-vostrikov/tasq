@@ -43,7 +43,16 @@ fn seeded(tag: &str) -> PathBuf {
     assert_eq!(
         run(
             &dir,
-            &["--project", "RRL", "add", "Задача RRL", "--parent", "RRL-1"]
+            &[
+                "--project",
+                "RRL",
+                "add",
+                "Задача RRL",
+                "--parent",
+                "RRL-1",
+                "--estimate",
+                "1"
+            ]
         )
         .0,
         0
@@ -53,7 +62,16 @@ fn seeded(tag: &str) -> PathBuf {
     assert_eq!(
         run(
             &dir,
-            &["--project", "DEV", "add", "Задача DEV", "--parent", "DEV-1"]
+            &[
+                "--project",
+                "DEV",
+                "add",
+                "Задача DEV",
+                "--parent",
+                "DEV-1",
+                "--estimate",
+                "1"
+            ]
         )
         .0,
         0
@@ -296,7 +314,16 @@ fn the_list_without_a_selector_follows_the_tree() {
     assert_eq!(
         run(
             &dir,
-            &["--project", "RRL", "add", "Задача", "--parent", "RRL-1"]
+            &[
+                "--project",
+                "RRL",
+                "add",
+                "Задача",
+                "--parent",
+                "RRL-1",
+                "--estimate",
+                "1"
+            ]
         )
         .0,
         0
@@ -305,7 +332,16 @@ fn the_list_without_a_selector_follows_the_tree() {
     assert_eq!(
         run(
             &dir,
-            &["--project", "RRL", "add", "Сосед", "--parent", "RRL-1"]
+            &[
+                "--project",
+                "RRL",
+                "add",
+                "Сосед",
+                "--parent",
+                "RRL-1",
+                "--estimate",
+                "1"
+            ]
         )
         .0,
         0
@@ -313,7 +349,16 @@ fn the_list_without_a_selector_follows_the_tree() {
     assert_eq!(
         run(
             &dir,
-            &["--project", "RRL", "add", "Внук", "--parent", "RRL-1.1"]
+            &[
+                "--project",
+                "RRL",
+                "add",
+                "Внук",
+                "--parent",
+                "RRL-1.1",
+                "--estimate",
+                "1"
+            ]
         )
         .0,
         0
@@ -368,6 +413,8 @@ fn sibling_paths_sort_as_numbers() {
                     &format!("задача {number}"),
                     "--parent",
                     "NUM-1",
+                    "--estimate",
+                    "1",
                 ],
             )
             .0,

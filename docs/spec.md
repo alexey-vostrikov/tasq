@@ -600,9 +600,14 @@ done**. Первые два состояния нужны, чтобы отдел
 3. нет незакрытой попытки → иначе `ACTIVE_ATTEMPT_EXISTS` (в сообщении: `holder`, `expires_at`,
    `attempt_no`, `renew_hint`);
 4. нет невыполненных блокеров → `UNMET_PREREQUISITES` со списком dot-ID, если не `force`;
-5. нет конфликта резервов, запрошенных вместе с захватом → `RESOURCE_RESERVATION_CONFLICT`
+5. у задачи и подзадачи есть оценка → иначе `ESTIMATE_REQUIRED` с готовой командой
+   (`tasq set <ref> --estimate 2`) в подсказке. Эпик и micro вне правила: эпик складывается из
+   детей, micro короче часа. `--estimate 0` — явный отказ от оценки, а не её отсутствие: ноль
+   записывается и читается в отчётах как «не оценивали». Оценка — входной факт: фактические
+   минуты из `attempts` оценкой не становятся, иначе прогноз считался бы по уже сделанному;
+6. нет конфликта резервов, запрошенных вместе с захватом → `RESOURCE_RESERVATION_CONFLICT`
    (в сообщении: держатель, его аренда, `expires_at`);
-6. создаётся `attempts` (`token` = 32 случайных байта base64url, `attempt_no = max+1`), узел
+7. создаётся `attempts` (`token` = 32 случайных байта base64url, `attempt_no = max+1`), узел
    переводится в `in_progress` (`action='claim'`), резервы записываются, в лог — одна строка на всё.
 
 Ответ содержит `attempt_id`, `token`, `expires_at`, `attempt_no`, `dot_id`, `path`, чекпойнт
@@ -1854,7 +1859,8 @@ COLLATE UNICODE_NOCASE`, поиск в верхнем и нижнем регис
 
 `NODE_NOT_FOUND`, `AMBIGUOUS_ID`, `NODE_CLOSED`, `INVALID_TRANSITION`, `CHILDREN_UNFINISHED`,
 `UNMET_PREREQUISITES`, `DESCRIPTION_LOCKED`, `ACTIVE_ATTEMPT_EXISTS`, `LEASE_EXPIRED`,
-`NOT_YOUR_ATTEMPT`, `LEASE_REQUIRED`, `RESOURCE_RESERVATION_CONFLICT`, `TOO_MANY_RESERVATIONS`,
+`NOT_YOUR_ATTEMPT`, `LEASE_REQUIRED`, `ESTIMATE_REQUIRED`, `RESOURCE_RESERVATION_CONFLICT`,
+`TOO_MANY_RESERVATIONS`,
 `PATH_OUTSIDE_PROJECT`, `CYCLE_DETECTED`, `ANCESTOR_BLOCK_EDGE`, `SELF_EDGE`, `CROSS_PROJECT_EDGE`,
 `DUPLICATE_KEY`, `TOOL_NOT_IN_PROFILE`, `SCHEMA_TOO_NEW`, `EXPORT_CHECKSUM_MISMATCH`, `CONFIG_UNPARSABLE`,
 `BRANCH_UNAVAILABLE`, `SCHEMA_OUTDATED`, `MIGRATION_BUSY`.

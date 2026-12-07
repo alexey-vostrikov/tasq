@@ -16,6 +16,7 @@ use crate::node;
 use crate::project::{self, Project};
 use crate::resource;
 use crate::session;
+use crate::status::Kind;
 
 /// Значение TTL по умолчанию и допустимые границы (spec §8.1).
 ///
@@ -192,6 +193,14 @@ fn is_expired(expires_at: &str, now: &str) -> bool {
     expires_at <= now
 }
 
+/// Нужна ли узлу оценка, чтобы его можно было взять в работу.
+///
+/// Правило только для задачи и подзадачи: это те уровни, где часы складываются в план.
+/// Эпик оценивается детьми (`TASQDEV-35.2`), micro — шаг, который не планируют отдельно.
+fn needs_estimate(node: &node::Node) -> bool {
+    matches!(node.kind(), Kind::Task | Kind::Subtask) && node.estimated_hours.is_none()
+}
+
 fn blockers(conn: &Connection, node_id: i64) -> Result<Option<String>> {
     let sql = format!(
         "SELECT b.path FROM edges e
@@ -328,6 +337,19 @@ pub fn claim_as(
         return Err(Error::UnmetPrerequisites {
             dot_id: node.dot_id.clone(),
             blockers: paths,
+        });
+    }
+
+    // Оценка требуется в единственной точке, где она ещё влияет на решение — при начале
+    // работы (spec §8.2). Эпик не в правиле: он складывается из детей, и своя оценка была бы
+    // вторым ответом на тот же вопрос. Micro — шаг короче часа, сравнивать его не с чем.
+    //
+    // Отказ, а не молчаливая единица: без `--estimate 0` гейт выродился бы в «поставь хоть
+    // что-нибудь», и отчёт показывал бы выдуманные часы как настоящие.
+    if needs_estimate(&node) {
+        return Err(Error::EstimateRequired {
+            dot_id: node.dot_id.clone(),
+            kind: node.kind().as_str().to_string(),
         });
     }
 

@@ -173,7 +173,14 @@ fn agent_can_take_and_release_a_lease_over_mcp() {
     let dir = temp_dir("workflow");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Задача", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Задача", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
 
     // Один сеанс — захват и освобождение: token живёт в ответе, а не в файле.
     let responses = session(

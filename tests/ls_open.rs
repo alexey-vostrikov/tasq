@@ -43,11 +43,46 @@ fn seeded(tag: &str) -> PathBuf {
     let dir = temp_dir(tag);
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Мысль", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "В очереди", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Готово", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Отменено", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "В работе", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Мысль", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "В очереди", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Готово", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Отменено", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "В работе", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
 
     // Дети эпика: 1.1 мысль, 1.2 очередь, 1.3 готово, 1.4 отменено, 1.5 в работе.
     // Переводы по матрице: idea -> backlog -> todo, дальше работа через аренду.

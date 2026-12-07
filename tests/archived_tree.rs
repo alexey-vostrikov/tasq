@@ -130,7 +130,10 @@ fn archived_epic(tag: &str) -> PathBuf {
     // иначе `ARC-1.1` не существует и проверка «дети видны» проверяла бы пустоту.
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
     for title in ["Первая", "Вторая"] {
-        let (code, _, stderr) = run(&dir, &["add", title, "--parent", "ARC-1"]);
+        let (code, _, stderr) = run(
+            &dir,
+            &["add", title, "--parent", "ARC-1", "--estimate", "1"],
+        );
         assert_eq!(code, 0, "задача {title}: {stderr}");
     }
     // Закрытие — обычным путём: аренда, затем `release --outcome completed`. Матрица переходов не
@@ -186,7 +189,11 @@ fn a_live_node_hides_archived_children() {
     assert_eq!(run(&dir, &["add", "Эпик"]).0, 0);
     for title in ["Живая", "Закрытая"] {
         assert_eq!(
-            run(&dir, &["add", title, "--parent", "LIV-1"]).0,
+            run(
+                &dir,
+                &["add", title, "--parent", "LIV-1", "--estimate", "1"]
+            )
+            .0,
             0,
             "{title}"
         );

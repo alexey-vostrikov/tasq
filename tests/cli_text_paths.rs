@@ -79,9 +79,14 @@ fn board_flags_overdue_and_lease() {
             "TASQ-1",
             "--due",
             "2001-01-01",
+            "--estimate",
+            "1",
         ],
     );
-    json(&dir, &["add", "В работе", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "В работе", "--parent", "TASQ-1", "--estimate", "1"],
+    );
     json(&dir, &["claim", "TASQ-1.2", "--holder", "agent-a"]);
 
     let text = ok(&dir, &["board"]);
@@ -118,8 +123,8 @@ fn time_report_prints_rows_and_totals() {
 fn dependency_list_prints_links() {
     let dir = fixture("deps");
     json(&dir, &["add", "Эпик"]);
-    json(&dir, &["add", "A", "--parent", "TASQ-1"]);
-    json(&dir, &["add", "B", "--parent", "TASQ-1"]);
+    json(&dir, &["add", "A", "--parent", "TASQ-1", "--estimate", "1"]);
+    json(&dir, &["add", "B", "--parent", "TASQ-1", "--estimate", "1"]);
     json(&dir, &["dep", "add", "TASQ-1.2", "TASQ-1.1"]);
 
     let text = ok(&dir, &["dep", "ls"]);

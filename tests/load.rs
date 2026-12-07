@@ -44,9 +44,23 @@ fn seeded(tag: &str) -> (PathBuf, PathBuf) {
     let steps: &[&[&str]] = &[
         &["init", "--key", "ALPHA"],
         &["add", "Эпик ALPHA"],
-        &["add", "Задача ALPHA", "--parent", "ALPHA-1"],
+        &[
+            "add",
+            "Задача ALPHA",
+            "--parent",
+            "ALPHA-1",
+            "--estimate",
+            "1",
+        ],
         // Ребро — только между соседями по ветке (родитель не ждёт своего ребёнка).
-        &["add", "Вторая задача ALPHA", "--parent", "ALPHA-1"],
+        &[
+            "add",
+            "Вторая задача ALPHA",
+            "--parent",
+            "ALPHA-1",
+            "--estimate",
+            "1",
+        ],
         &["dep", "add", "ALPHA-1.2", "ALPHA-1.1", "--kind", "blocks"],
         &["comment", "add", "ALPHA-1.1", "первый комментарий"],
         &[
@@ -244,8 +258,15 @@ fn a_child_with_a_larger_parent_id_still_loads() {
     for args in [
         &["init", "--key", "REO"][..],
         &["add", "Эпик"][..],
-        &["add", "Ребёнок", "--parent", "REO-1"][..],
-        &["add", "Новый родитель", "--parent", "REO-1"][..],
+        &["add", "Ребёнок", "--parent", "REO-1", "--estimate", "1"][..],
+        &[
+            "add",
+            "Новый родитель",
+            "--parent",
+            "REO-1",
+            "--estimate",
+            "1",
+        ][..],
         // Ребёнок получает родителя, созданного позже: id(ребёнок) < id(родитель).
         &["mv", "REO-1.1", "--parent", "REO-1.2"][..],
     ] {

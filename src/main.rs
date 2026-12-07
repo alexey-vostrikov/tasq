@@ -261,7 +261,7 @@ enum Command {
         #[arg(long)]
         weight: Option<f64>,
         /// Estimate in hours
-        #[arg(long)]
+        #[arg(long, visible_alias = "estimate")]
         hours: Option<f64>,
         /// Identifier in an outside tracker; empty string clears it
         #[arg(long = "source-ref")]

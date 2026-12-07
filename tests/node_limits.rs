@@ -44,7 +44,7 @@ fn add(conn: &mut Connection, project: &Project, parent: Option<&str>, title: &s
             description: None,
             priority: None,
             due_date: None,
-            estimated_hours: None,
+            estimated_hours: Some(1.0),
             weight: None,
             source_ref: None,
             branch: None,
@@ -75,7 +75,7 @@ fn depth_limit_stops_the_chain() {
                 description: None,
                 priority: None,
                 due_date: None,
-                estimated_hours: None,
+                estimated_hours: Some(1.0),
                 weight: None,
                 source_ref: None,
                 branch: None,
@@ -134,7 +134,7 @@ fn kind_must_match_the_depth() {
             description: None,
             priority: None,
             due_date: None,
-            estimated_hours: None,
+            estimated_hours: Some(1.0),
             weight: None,
             source_ref: None,
             branch: None,
@@ -157,7 +157,7 @@ fn kind_must_match_the_depth() {
             description: None,
             priority: None,
             due_date: None,
-            estimated_hours: None,
+            estimated_hours: Some(1.0),
             weight: None,
             source_ref: None,
             branch: None,
@@ -350,7 +350,27 @@ fn a_blocked_node_cannot_be_claimed() {
 fn patch_records_new_values_and_logs_them() {
     let (mut conn, project) = fixture("patch");
     let epic = add(&mut conn, &project, None, "Эпик");
-    let task = add(&mut conn, &project, Some(&epic.dot_id), "Задача");
+    // Оценки у узла нет намеренно: журнал обязан различить «прежнего значения не было» и
+    // «было такое же», а гейт оценки стоит на захвате, которого здесь не происходит.
+    let task = node::create(
+        &mut conn,
+        &project,
+        NewNode {
+            parent: Some(&epic.dot_id),
+            title: "Задача",
+            kind: None,
+            description: None,
+            priority: None,
+            due_date: None,
+            estimated_hours: None,
+            weight: None,
+            source_ref: None,
+            branch: None,
+            worktree: None,
+            tags: None,
+        },
+    )
+    .expect("create node");
 
     let updated = node::update(
         &mut conn,

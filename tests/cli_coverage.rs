@@ -141,7 +141,16 @@ fn show_reports_lease_lock_and_inherited_checkpoint() {
     json(&dir, &["add", "Эпик"]);
     json(
         &dir,
-        &["add", "Задача", "--parent", "TASQ-1", "--desc", "описание"],
+        &[
+            "add",
+            "Задача",
+            "--parent",
+            "TASQ-1",
+            "--desc",
+            "описание",
+            "--estimate",
+            "1",
+        ],
     );
 
     let lease = json(
@@ -192,7 +201,10 @@ fn dependency_graph_prints_waits_unblocks_and_chain() {
     let dir = fixture("graph");
     json(&dir, &["add", "Эпик"]);
     for title in ["A", "B", "C"] {
-        json(&dir, &["add", title, "--parent", "TASQ-1"]);
+        json(
+            &dir,
+            &["add", title, "--parent", "TASQ-1", "--estimate", "1"],
+        );
     }
 
     // C ждёт B, B ждёт A: у A никто не ждёт, у B — C, у C — B.
@@ -288,9 +300,21 @@ fn burnup_text_covers_deadlines_forecast_and_snapshots() {
     json(&dir, &["add", "Эпик", "--due", "2001-01-01"]);
     json(
         &dir,
-        &["add", "Задача", "--parent", "TASQ-1", "--due", "2099-01-01"],
+        &[
+            "add",
+            "Задача",
+            "--parent",
+            "TASQ-1",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "1",
+        ],
     );
-    json(&dir, &["add", "Сделанная", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "Сделанная", "--parent", "TASQ-1", "--estimate", "1"],
+    );
     // `done` из `todo` матрица не разрешает: работа закрывается завершением аренды.
     let lease = json(&dir, &["claim", "TASQ-1.2", "--holder", "agent-a"]);
     let token = lease["token"].as_str().expect("token").to_string();
@@ -320,7 +344,16 @@ fn risk_prints_rows_and_refuses_bad_threshold() {
     json(&dir, &["add", "Эпик", "--due", "2001-01-01"]);
     json(
         &dir,
-        &["add", "Задача", "--parent", "TASQ-1", "--due", "2099-01-01"],
+        &[
+            "add",
+            "Задача",
+            "--parent",
+            "TASQ-1",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "1",
+        ],
     );
 
     let table = ok(&dir, &["risk", "--threshold", "0"]);
@@ -428,7 +461,10 @@ fn mcp_refuses_unknown_profile() {
 fn doctor_reports_stale_leases() {
     let dir = fixture("doctor");
     json(&dir, &["add", "Эпик"]);
-    json(&dir, &["add", "Задача", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "Задача", "--parent", "TASQ-1", "--estimate", "1"],
+    );
     let lease = json(&dir, &["claim", "TASQ-1.1", "--holder", "agent-a"]);
     assert!(lease["token"].is_string());
 

@@ -107,10 +107,22 @@ fn tree_workflow_through_the_cli() {
 
     let (code, _, stderr) = run(
         &dir,
-        &["add", "Task", "--parent", "TASQ-1", "--due", "2026-12-01"],
+        &[
+            "add",
+            "Task",
+            "--parent",
+            "TASQ-1",
+            "--due",
+            "2026-12-01",
+            "--estimate",
+            "1",
+        ],
     );
     assert_eq!(code, 0, "{stderr}");
-    let (code, _, stderr) = run(&dir, &["add", "Sub", "--parent", "TASQ-1.1"]);
+    let (code, _, stderr) = run(
+        &dir,
+        &["add", "Sub", "--parent", "TASQ-1.1", "--estimate", "1"],
+    );
     assert_eq!(code, 0, "{stderr}");
 
     let (_, stdout, _) = run(&dir, &["ls"]);
@@ -196,7 +208,14 @@ fn in_progress_from_the_cli_points_at_the_lease() {
     let dir = temp_dir("lease");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Epic"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Task", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Task", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
     let (code, _, stderr) = run(&dir, &["set", "TASQ-1.1", "--status", "in_progress"]);
     assert_eq!(code, 1);
     assert!(stderr.contains("LEASE_REQUIRED"), "{stderr}");
@@ -230,7 +249,14 @@ fn lease_round_trip_through_the_cli() {
     let dir = temp_dir("leaseflow");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Epic"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Task", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Task", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
 
     let (code, stdout, stderr) = run(&dir, &["claim", "TASQ-1.1", "--holder", "agent-a"]);
     assert_eq!(code, 0, "{stderr}");
@@ -322,8 +348,22 @@ fn reserves_through_the_cli() {
     let dir = temp_dir("reserves");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Epic"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Task A", "--parent", "TASQ-1"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Task B", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Task A", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Task B", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
 
     let (code, stdout, stderr) = run(
         &dir,
@@ -396,7 +436,14 @@ fn memory_commands_through_the_cli() {
     let dir = temp_dir("memory");
     assert_eq!(run(&dir, &["init", "--key", "TASQ"]).0, 0);
     assert_eq!(run(&dir, &["add", "Эпик", "--desc", "зачем"]).0, 0);
-    assert_eq!(run(&dir, &["add", "Задача", "--parent", "TASQ-1"]).0, 0);
+    assert_eq!(
+        run(
+            &dir,
+            &["add", "Задача", "--parent", "TASQ-1", "--estimate", "1"]
+        )
+        .0,
+        0
+    );
 
     // комментарии. Заметки ушли в схеме v15: подкоманды `note` нет, и её исчезновение —
     // часть проверки, а не побочный эффект.

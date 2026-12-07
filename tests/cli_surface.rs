@@ -202,7 +202,17 @@ fn node_commands_answer_json_and_text() {
     assert_eq!(task["dot_id"], Value::from("TASQ-1.1"));
     assert_eq!(task["due_date"], Value::from("2099-12-01"));
 
-    let sub = json(&dir, &["add", "Подзадача", "--parent", "TASQ-1.1"]);
+    let sub = json(
+        &dir,
+        &[
+            "add",
+            "Подзадача",
+            "--parent",
+            "TASQ-1.1",
+            "--estimate",
+            "1",
+        ],
+    );
     assert_eq!(sub["dot_id"], Value::from("TASQ-1.1.1"));
 
     let shown = json(&dir, &["show", "TASQ-1.1"]);
@@ -276,9 +286,15 @@ fn node_commands_answer_json_and_text() {
 
     // Человекочитаемые ветки. Ссылки берутся из текущего состояния: после переносов
     // прежние dot-ID сместились, и «архивировать TASQ-1.1» здесь не существует.
-    let fresh = json(&dir, &["add", "Свежий", "--parent", "TASQ-1"]);
+    let fresh = json(
+        &dir,
+        &["add", "Свежий", "--parent", "TASQ-1", "--estimate", "1"],
+    );
     let fresh_ref = fresh["dot_id"].as_str().expect("dot").to_string();
-    let throwaway = json(&dir, &["add", "Временный", "--parent", "TASQ-1"]);
+    let throwaway = json(
+        &dir,
+        &["add", "Временный", "--parent", "TASQ-1", "--estimate", "1"],
+    );
     let throwaway_ref = throwaway["dot_id"].as_str().expect("dot").to_string();
     for args in [
         vec!["show", "TASQ-1"],
@@ -302,8 +318,14 @@ fn node_commands_answer_json_and_text() {
 fn lease_commands_answer_json_and_text() {
     let dir = fixture("leases");
     json(&dir, &["add", "Эпик"]);
-    json(&dir, &["add", "Ждёт", "--parent", "TASQ-1"]);
-    json(&dir, &["add", "Блокер", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "Ждёт", "--parent", "TASQ-1", "--estimate", "1"],
+    );
+    json(
+        &dir,
+        &["add", "Блокер", "--parent", "TASQ-1", "--estimate", "1"],
+    );
 
     let lease = json(
         &dir,
@@ -393,8 +415,14 @@ fn lease_commands_answer_json_and_text() {
 fn dependency_and_overview_commands_answer_json() {
     let dir = fixture("overview");
     json(&dir, &["add", "Эпик"]);
-    json(&dir, &["add", "Первый", "--parent", "TASQ-1"]);
-    json(&dir, &["add", "Второй", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "Первый", "--parent", "TASQ-1", "--estimate", "1"],
+    );
+    json(
+        &dir,
+        &["add", "Второй", "--parent", "TASQ-1", "--estimate", "1"],
+    );
 
     let linked = json(&dir, &["dep", "add", "TASQ-1.2", "TASQ-1.1"]);
     assert_eq!(linked["from"], Value::from("TASQ-1.2"));
@@ -600,7 +628,10 @@ fn argument_parsing_refuses_bad_values() {
     let dir = fixture("badargs");
     // Узел нужен, иначе отказ придёт про ненайденную ссылку, а не про значение флага.
     json(&dir, &["add", "Эпик"]);
-    json(&dir, &["add", "Задача", "--parent", "TASQ-1"]);
+    json(
+        &dir,
+        &["add", "Задача", "--parent", "TASQ-1", "--estimate", "1"],
+    );
 
     for (args, expected) in [
         (vec!["add", "Узел", "--kind", "nonsense"], "INVALID_VALUE"),
