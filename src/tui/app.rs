@@ -719,6 +719,97 @@ impl App {
         }
     }
 
+    /// Открывает панель фильтров: поля заполнены тем, что действует сейчас.
+    ///
+    /// Показывать пустые поля значило бы заставлять человека вспоминать, включён ли фильтр; а
+    /// снять его он мог бы только догадкой «а что если стереть». Пустое поле здесь и значит
+    /// «фильтра нет» — это соглашение то же, что у `ls`: пустое значение не задаёт условие.
+    fn open_filter(&mut self) {
+        let filter = &self.board_filter;
+        self.state.fields = vec![
+            model::Field {
+                label: "исполнитель",
+                value: filter.assignee.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "метка",
+                value: filter.tag.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "статус",
+                value: filter.status.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "поддерево",
+                value: filter.parent.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "только просроченные",
+                value: if filter.overdue {
+                    "да".to_string()
+                } else {
+                    String::new()
+                },
+            },
+        ];
+        self.state.field = 0;
+        self.state.mode = Mode::Filter;
+    }
+
+    /// Применяет введённые поля к фильтру доски и перечитывает её.
+    ///
+    /// Значение проверяется до перечитывания: неизвестный статус и несуществующий адрес дают
+    /// пустую доску, которая читается как «таких узлов нет». Отказ называет поле — как в CLI.
+    fn apply_filter(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+    ) -> crate::Result<&'static str> {
+        let field = |index: usize| -> Option<String> {
+            self.state
+                .fields
+                .get(index)
+                .map(|field| field.value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let status = field(2);
+        if let Some(status) = &status
+            && crate::status::Status::parse(status).is_none()
+        {
+            return Err(crate::error::Error::InvalidValue {
+                field: "status".to_string(),
+                value: status.clone(),
+            });
+        }
+        if let Some(parent) = &field(3)
+            && !crate::node::address_exists(conn, parent)?
+        {
+            return Err(crate::error::Error::NodeNotFound(parent.clone()));
+        }
+
+        self.board_filter.assignee = field(0);
+        self.board_filter.tag = field(1);
+        self.board_filter.status = status;
+        self.board_filter.parent = field(3);
+        // Поле «только просроченные» — не текст, а выключатель: любое введённое значение, кроме
+        // явного «нет»/«0», включает фильтр. Так панель не требует запоминать слово «да».
+        self.board_filter.overdue =
+            field(4).is_some_and(|value| !matches!(value.as_str(), "нет" | "no" | "0" | "-"));
+
+        self.state.mode = Mode::Board;
+        self.state.fields.clear();
+        let note = describe_filter(&self.board_filter);
+        self.reload_now(conn, project);
+        Ok(note)
+    }
+
+    /// Перечитывает доску сразу, без сообщения: сообщение уже названо вызывающим.
+    fn reload_now(&mut self, conn: &mut rusqlite::Connection, project: &crate::project::Project) {
+        if let Err(err) = self.refresh(conn, project) {
+            self.fail(describe(&err));
+        }
+    }
+
     /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
     fn editor_key(
         &mut self,
@@ -1899,6 +1990,20 @@ impl App {
         intent: Intent,
     ) -> Outcome {
         self.clear_message();
+        // Фильтр разбирается ДО выбора строки: при включённом фильтре доска бывает пустой, и
+        // требовать «узел под курсором» значило бы не дать снять условие, из-за которого пусто.
+        if intent == Intent::SubmitForm && self.state.mode == model::Mode::Filter {
+            return match self.apply_filter(conn, project) {
+                Ok(note) => {
+                    self.say(note);
+                    Outcome::Redraw
+                }
+                Err(err) => {
+                    self.fail(describe(&err));
+                    Outcome::Redraw
+                }
+            };
+        }
         // Отмена снимает назначение поиска: иначе следующий `/` ставил бы зависимости вместо того,
         // чтобы искать, — а `Esc` человек нажимает именно чтобы «отменить всё».
         if matches!(intent, Intent::Cancel | Intent::Back) {
@@ -2063,6 +2168,10 @@ impl App {
                     "удалённые скрыты"
                 };
                 return self.reload(conn, project, shown);
+            }
+            Intent::FilterOpen => {
+                self.open_filter();
+                return Outcome::Redraw;
             }
             Intent::ToggleBranch => {
                 // Ветка берётся у git в момент включения, а не при каждом перечитывании: экран
@@ -2255,6 +2364,23 @@ impl App {
             self.select_by_id(&reference);
         }
         Outcome::Redraw
+    }
+}
+
+/// Название активного фильтра доски для строки состояния — словами, а не признаками.
+///
+/// Пустой фильтр называется «фильтры сняты», а не пустой строкой: сообщение, которое нечего
+/// сказать, читается как «нажатие не сработало».
+fn describe_filter(filter: &overview::BoardFilter) -> &'static str {
+    let any = filter.assignee.is_some()
+        || filter.tag.is_some()
+        || filter.status.is_some()
+        || filter.parent.is_some()
+        || filter.overdue;
+    if any {
+        "фильтр применён — F меняет, Esc в панели отменяет"
+    } else {
+        "фильтры сняты"
     }
 }
 
@@ -5289,6 +5415,149 @@ mod tests {
             app.state.card_action,
             model::CardAction::Edit,
             "взвод пережил снятие"
+        );
+    }
+
+    /// Адреса всех строк доски — в порядке колонок.
+    fn on_board(app: &App) -> Vec<String> {
+        app.board
+            .columns
+            .iter()
+            .flat_map(|column| column.rows.iter().map(|row| row.dot_id.clone()))
+            .collect()
+    }
+
+    /// Фильтр доски даёт тот же набор адресов, что `ls` с теми же условиями.
+    ///
+    /// Это правило 3 эпика, проверенное на одной фикстуре: экран и CLI идут в одну библиотеку, но
+    /// экран держит узлы БЕЗ отбора и применяет фильтр при сборке — то есть у него своя вторая
+    /// половина правил, и разойтись они могут молча. Сверяются адреса, а не число: одинаковое
+    /// количество при разных наборах — ровно та ошибка, которую такой тест и должен ловить.
+    #[test]
+    fn the_filter_gives_the_same_addresses_as_ls() {
+        let (mut conn, project) = simple("filter-parity");
+        create(&mut conn, &project, "второй узел");
+        create(&mut conn, &project, "третий узел");
+        // Разные исполнители и метки: без них фильтр нечего проверять.
+        conn.execute(
+            "UPDATE nodes SET assigned_to = 'agent-a', metadata = '{\"tags\":[\"api\"]}' WHERE path = '1'",
+            [],
+        )
+        .expect("первый");
+        conn.execute(
+            "UPDATE nodes SET assigned_to = 'agent-b', metadata = '{\"tags\":[\"dns\"]}' WHERE path = '2'",
+            [],
+        )
+        .expect("второй");
+
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-filter-parity");
+
+        // Исполнитель: на экране — панелью `F`, в CLI — `--assignee`.
+        app.open_filter();
+        app.state.fields[0].value = "agent-b".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+
+        let mut on_screen: Vec<String> = on_board(&app);
+        on_screen.sort();
+        let mut from_cli: Vec<String> = crate::node::list(
+            &conn,
+            &project,
+            &crate::node::Filter {
+                assignee: Some("agent-b"),
+                ..crate::node::Filter::default()
+            },
+        )
+        .expect("list")
+        .into_iter()
+        .map(|node| node.dot_id)
+        .collect();
+        from_cli.sort();
+        assert_eq!(
+            on_screen, from_cli,
+            "фильтр по исполнителю разошёлся с `ls --assignee`"
+        );
+        assert_eq!(on_screen.len(), 1, "исполнитель отобрал не один узел");
+
+        // Метка: тот же путь через панель против `--tag`.
+        app.open_filter();
+        app.state.fields[0].value.clear();
+        app.state.fields[1].value = "api".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        let mut on_screen: Vec<String> = on_board(&app);
+        on_screen.sort();
+        let mut from_cli: Vec<String> = crate::node::list(
+            &conn,
+            &project,
+            &crate::node::Filter {
+                tag: Some("api"),
+                ..crate::node::Filter::default()
+            },
+        )
+        .expect("list")
+        .into_iter()
+        .map(|node| node.dot_id)
+        .collect();
+        from_cli.sort();
+        assert_eq!(
+            on_screen, from_cli,
+            "фильтр по метке разошёлся с `ls --tag`"
+        );
+
+        // Поддерево: `--parent` берёт узел и потомков, а не только точное совпадение.
+        app.open_filter();
+        app.state.fields[1].value.clear();
+        app.state.fields[3].value = "EDT-1".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        let on_screen: Vec<String> = on_board(&app);
+        assert!(
+            on_screen.contains(&"EDT-1".to_string()),
+            "поддерево потеряло сам узел: {on_screen:?}"
+        );
+
+        // Неизвестный статус — отказ, а не пустая доска.
+        app.open_filter();
+        app.state.fields[3].value.clear();
+        app.state.fields[2].value = "не-статус".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        let message = app.message.clone().unwrap_or_default();
+        assert!(
+            message.contains("status") || message.contains("INVALID"),
+            "неизвестный статус не назван: {message:?}"
+        );
+    }
+
+    /// Панель фильтров показывает действующие условия и снимает их пустыми полями.
+    #[test]
+    fn the_filter_panel_shows_what_is_active_and_clears_it() {
+        let (mut conn, project) = simple("filter-panel");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-filter-panel");
+
+        app.open_filter();
+        assert_eq!(app.state.mode, Mode::Filter, "панель не открылась");
+        assert_eq!(app.state.fields.len(), 5, "полей фильтра не пять");
+
+        app.state.fields[0].value = "agent-a".to_string();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        assert_eq!(app.state.mode, Mode::Board, "после Enter остались в панели");
+        assert_eq!(app.board_filter.assignee.as_deref(), Some("agent-a"));
+
+        // Повторное открытие показывает ДЕЙСТВУЮЩЕЕ условие, а не пустое поле.
+        app.open_filter();
+        assert_eq!(
+            app.state.fields[0].value, "agent-a",
+            "панель не показала активный фильтр"
+        );
+
+        // Пустые поля снимают фильтр целиком.
+        app.state.fields[0].value.clear();
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+        assert!(app.board_filter.assignee.is_none(), "фильтр не снят");
+        assert!(
+            app.message.as_deref().unwrap_or_default().contains("снят"),
+            "снятие фильтра не названо: {:?}",
+            app.message
         );
     }
 

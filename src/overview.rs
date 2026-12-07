@@ -537,6 +537,16 @@ pub struct BoardFilter {
     /// Владелец — `String`, а не `&str`, потому что фильтр живёт на экране дольше любого
     /// вызова: имя приходит из git один раз при включении и потом просто сравнивается.
     pub branch: Option<String>,
+    /// Только узлы этого исполнителя (`ls --assignee`).
+    pub assignee: Option<String>,
+    /// Только узлы с этой меткой (`ls --tag`), сравнение точное.
+    pub tag: Option<String>,
+    /// Только узлы этого эффективного статуса (`ls --status`).
+    pub status: Option<String>,
+    /// Только поддерево этого узла (`ls --parent`): адрес и его потомки.
+    pub parent: Option<String>,
+    /// Только просроченные (`ls --overdue`).
+    pub overdue: bool,
 }
 
 pub fn board(conn: &Connection, project: &Project) -> Result<Board> {
@@ -556,6 +566,11 @@ pub fn board_with(conn: &Connection, project: &Project, filter: BoardFilter) -> 
             include_deleted: filter.include_deleted,
             exclude_done: filter.hide_done,
             branch: filter.branch.as_deref(),
+            assignee: filter.assignee.as_deref(),
+            tag: filter.tag.as_deref(),
+            status: filter.status.as_deref(),
+            parent: filter.parent.as_deref(),
+            overdue: filter.overdue,
             ..Filter::default()
         },
     )?;
@@ -627,11 +642,49 @@ pub fn build_board(
         {
             continue;
         }
+        // Остальные фильтры повторяют SQL-отбор доски. Нужны они здесь потому, что экран держит
+        // узлы без отбора и применяет фильтр при сборке; расходиться двум реализациям не даёт
+        // тест, сверяющий доску с `tasq ls --json` на тех же условиях.
+        if let Some(assignee) = &filter.assignee
+            && node.assigned_to.as_deref() != Some(assignee.as_str())
+        {
+            continue;
+        }
+        if let Some(tag) = &filter.tag
+            && !node.tags.iter().any(|own| own == tag)
+        {
+            continue;
+        }
+        if let Some(status) = &filter.status
+            && node.effective_status != *status
+        {
+            continue;
+        }
+        if let Some(parent) = &filter.parent
+            && node.dot_id != *parent
+            && !node.dot_id.starts_with(&format!("{parent}."))
+        {
+            continue;
+        }
         if filter.hide_done && node.effective_status == "done" {
             continue;
         }
         let status = crate::status::Status::parse(&node.effective_status);
         let deleted = node.deleted_at.is_some();
+        // Просрочка считается ДО счётчиков: фильтр «только просроченные» обязан отсекать строку
+        // раньше, чем она попадёт в «открыто» — иначе сводка считала бы работу, которой на доске
+        // не видно.
+        let days_overdue = match (&node.due_date, status) {
+            (Some(due), Some(status)) if !status.is_terminal() => {
+                let due_days = date_to_days(due).unwrap_or(today);
+                let delta = today - due_days;
+                if delta > 0 { delta } else { 0 }
+            }
+            _ => 0,
+        };
+        if filter.overdue && days_overdue == 0 {
+            continue;
+        }
         // Закрытость и выполненность — разные вопросы. `incomplete` закрыт (работа прекращена),
         // поэтому в «открыто» не идёт, но и в `done` не попадает: работа не сделана.
         //
@@ -652,14 +705,6 @@ pub fn build_board(
                 leased += 1;
             }
         }
-        let days_overdue = match (&node.due_date, status) {
-            (Some(due), Some(status)) if !status.is_terminal() => {
-                let due_days = date_to_days(due).unwrap_or(today);
-                let delta = today - due_days;
-                if delta > 0 { delta } else { 0 }
-            }
-            _ => 0,
-        };
         // Просрочка удалённого не считается: срок у следа не имеет смысла.
         if days_overdue > 0 && !deleted {
             overdue += 1;

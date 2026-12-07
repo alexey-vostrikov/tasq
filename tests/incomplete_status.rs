@@ -267,9 +267,9 @@ fn the_board_hides_done_but_keeps_incomplete() {
         &project,
         BoardFilter {
             hide_done: true,
-            include_deleted: false,
             show_archived: false,
             branch: None,
+            ..BoardFilter::default()
         },
     )
     .expect("board");

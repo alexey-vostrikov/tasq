@@ -755,6 +755,7 @@ fn frame_height_for(app: &app::App) -> u16 {
     let base = frame_height(&app.board);
     let needed = match app.state.mode {
         model::Mode::Form | model::Mode::Note => 4 + app.state.fields.len() as u16 + 6,
+        model::Mode::Filter => 4 + app.state.fields.len() as u16 + 5,
         // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
         // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
         model::Mode::Editor => 20,
@@ -815,6 +816,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
     // это отдельная работа с координатами ввода, и делать её наполовину хуже, чем не делать.
     match app.state.mode {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
+        model::Mode::Filter => draw_filter(frame, app, content, &status),
         // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
         model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
@@ -986,6 +988,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("v", "вид: список или канбан"),
     ("D / A", "скрыть выполненное / архив"),
     ("B", "ветка"),
+    ("V / F", "удалённые / фильтры доски"),
     ("T", "тема"),
     ("PgUp/PgDn", "страница: панель или карточка"),
     ("q", "выход"),
@@ -1357,6 +1360,51 @@ fn draw_form(
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
                 .title(title),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
+/// Панель фильтров доски: поля, которые `ls` принимает флагами.
+///
+/// Отдельная от формы не ради вида, а ради подсказки: `Ctrl+E` в фильтре не работает, и
+/// приглашение «Enter — записать узел» здесь было бы ложью. Пустое поле — «условия нет», и это
+/// сказано в заголовке: иначе человек ищет, чем снять фильтр.
+fn draw_filter(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    for (index, field) in app.state.fields.iter().enumerate() {
+        let marker = if index == app.state.field { ">" } else { " " };
+        let mut line = Line::from(format!("{marker} {:<20} {}", field.label, field.value));
+        line = if index == app.state.field {
+            line.style(theme.selected_style())
+        } else {
+            line.style(theme.text_style())
+        };
+        lines.push(line);
+    }
+    lines.push(Line::from(""));
+    lines.push(
+        Line::from(
+            "Tab — следующее поле, Enter — применить, Esc — отменить; пусто значит «без условия»",
+        )
+        .style(theme.dim_style()),
+    );
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.focus_style())
+                .title(" фильтры доски "),
             status,
             area.width,
             theme,

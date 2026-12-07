@@ -63,6 +63,12 @@ pub enum Mode {
     Confirm,
     /// Форма узла: создание или правка.
     Form,
+    /// Панель фильтров доски: исполнитель, метка, статус, поддерево, просрочка.
+    ///
+    /// Отдельный режим, а не форма: поля те же (`state.fields`), но применение идёт в фильтр
+    /// доски, а не в узел. Слить их значило бы решать по одному признаку — «есть `editing`» —
+    /// куда писать результат, и однажды записать фильтр в узел.
+    Filter,
     /// Поиск по базе.
     Search,
     /// Справка по клавишам.
@@ -82,6 +88,7 @@ impl Mode {
             Mode::Note => "текст к узлу",
             Mode::Confirm => "подтверждение",
             Mode::Form => "форма",
+            Mode::Filter => "фильтр",
             Mode::Search => "поиск",
             Mode::Help => "справка",
             Mode::Editor => "редактор",
@@ -188,6 +195,8 @@ pub enum Intent {
     RestoreNode,
     /// Включить или снять фильтр по текущей ветке git (`ls --branch`).
     ToggleBranch,
+    /// Открыть панель фильтров доски (`ls --assignee/--tag/--status/--parent/--overdue`).
+    FilterOpen,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
     ///
     /// Панель — не доска: у неё нет курсора, и двигать там нечего. Поэтому прокручивается само
@@ -293,10 +302,15 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 _ => None,
             };
         }
-        Mode::Form => {
+        Mode::Form | Mode::Filter => {
+            // Панель фильтров вводит те же клавиши, что форма: текст, Backspace, Tab между полями,
+            // Enter — применить, Esc — отменить. Отличие только в том, КУДА экран запишет ответ,
+            // и его решает `App` по режиму: у модели о базе и фильтре доски знать нечего.
             return match key {
                 // Ctrl+E до таблицы печатных символов: иначе `e` ушла бы в поле как буква.
-                K::Ctrl('e') => Some(I::EditText),
+                // В панели фильтров его нет: поля короткие, а многострочный редактор в фильтре
+                // (по исполнителю или метке) обещал бы то, чего фильтр не примет.
+                K::Ctrl('e') if mode == Mode::Form => Some(I::EditText),
                 K::Char(c) => Some(I::Type(c)),
                 K::Backspace => Some(I::Erase),
                 K::Tab | K::Down => Some(I::FieldNext),
@@ -435,6 +449,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         // `V` — удалённые. Заглавная, потому что строчная `v` переключает вид доски, а ряд
         // переключателей вида (`D`, `A`, `B`) держится вместе.
         K::Char('V') => Some(I::ToggleDeleted),
+        // `F` — панель фильтров: `f` свободна, но ряд заглавных переключателей вида (`D`, `A`,
+        // `B`, `V`) держится вместе, и шестой в нём читается как «остальные настройки вида».
+        K::Char('F') => Some(I::FilterOpen),
         // `B` — ветка: строчная `b` свободна, но заглавная держит ряд переключателей вида
         // (`D`, `A`, `T`) вместе, и человек ищет их рядом.
         K::Char('B') => Some(I::ToggleBranch),
@@ -569,7 +586,7 @@ pub struct Field {
 impl State {
     /// Поле, в которое идёт ввод: у формы — текущее, у поиска — строка запроса.
     fn editing_field(&mut self) -> Option<&mut String> {
-        if matches!(self.mode, Mode::Form | Mode::Note) {
+        if matches!(self.mode, Mode::Form | Mode::Note | Mode::Filter) {
             self.fields
                 .get_mut(self.field)
                 .map(|field| &mut field.value)
@@ -692,7 +709,7 @@ impl State {
                 O::Redraw
             }
             I::FieldNext => {
-                if self.mode == Mode::Form {
+                if matches!(self.mode, Mode::Form | Mode::Filter) {
                     // По кругу: из последнего поля Tab ведёт в первое, и выйти из формы можно
                     // только Esc или записью — «Tab в никуда» читается как зависание.
                     let count = self.fields.len();
@@ -704,7 +721,7 @@ impl State {
                 O::Act(I::FieldNext)
             }
             I::FieldPrev => {
-                if self.mode == Mode::Form {
+                if matches!(self.mode, Mode::Form | Mode::Filter) {
                     let count = self.fields.len();
                     if count > 0 {
                         self.field = (self.field + count - 1) % count;
@@ -773,7 +790,7 @@ impl State {
                 // остаётся в режиме, из которого нет выхода, кроме выбора.
                 if matches!(
                     self.mode,
-                    Mode::Outcome | Mode::Status | Mode::Form | Mode::Note
+                    Mode::Outcome | Mode::Status | Mode::Form | Mode::Note | Mode::Filter
                 ) {
                     self.mode = Mode::Board;
                     self.fields.clear();
@@ -790,6 +807,7 @@ impl State {
             I::ToggleDeleted => O::Act(I::ToggleDeleted),
             I::RestoreNode => O::Act(I::RestoreNode),
             I::ToggleBranch => O::Act(I::ToggleBranch),
+            I::FilterOpen => O::Act(I::FilterOpen),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
             // Прокрутку двигает приложение: предел и шаг знает кадр, а модель состояния кадра не
@@ -1135,6 +1153,23 @@ mod tests {
         assert_eq!(intent(Mode::Board, K::Char('D')), Some(I::ToggleDone));
         assert_eq!(intent(Mode::Board, K::Char('A')), Some(I::ToggleArchived));
         assert_eq!(intent(Mode::Board, K::Char('B')), Some(I::ToggleBranch));
+    }
+
+    /// `F` открывает панель фильтров, а панель вводит те же клавиши, что форма, кроме Ctrl+E.
+    #[test]
+    fn shift_f_opens_the_filter_panel_which_types_like_a_form() {
+        assert_eq!(intent(Mode::Board, K::Char('F')), Some(I::FilterOpen));
+        // Соседи по ряду не тронуты.
+        assert_eq!(intent(Mode::Board, K::Char('D')), Some(I::ToggleDone));
+        assert_eq!(intent(Mode::Board, K::Char('V')), Some(I::ToggleDeleted));
+        assert_eq!(intent(Mode::Board, K::Char('B')), Some(I::ToggleBranch));
+        // Печатный символ в панели — ввод, а не команда: `q` там буква, а не выход.
+        assert_eq!(intent(Mode::Filter, K::Char('q')), Some(I::Type('q')));
+        assert_eq!(intent(Mode::Filter, K::Enter), Some(I::SubmitForm));
+        assert_eq!(intent(Mode::Filter, K::Esc), Some(I::Cancel));
+        // Многострочный редактор фильтру не нужен: поля короткие.
+        assert_eq!(intent(Mode::Filter, K::Ctrl('e')), None);
+        assert_eq!(intent(Mode::Form, K::Ctrl('e')), Some(I::EditText));
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.
