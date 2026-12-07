@@ -11,6 +11,8 @@
 //! Здесь только состояние и переходы; как это выглядит — забота `tui.rs`.
 
 use super::model::Key;
+use super::text;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Глубина отмены. Текст задачи — абзац, а не роман; снимки множатся на число строк.
 const UNDO_LIMIT: usize = 200;
@@ -91,7 +93,7 @@ impl Buffer {
             lines
         };
         let row = lines.len() - 1;
-        let col = lines[row].chars().count();
+        let col = lines[row].graphemes(true).count();
         Self {
             lines,
             row,
@@ -110,8 +112,17 @@ impl Buffer {
         self.row
     }
 
+    /// Позиция курсора в графемах: «и» с ударением — один шаг, а не два.
     pub fn col(&self) -> usize {
         self.col
+    }
+
+    /// Где курсор стоит на экране, в клетках от начала строки.
+    ///
+    /// Курсор движется по графемам, а рисуется в клетках: иероглиф занимает две, и каретка по
+    /// графемам уезжала бы от него вбок на каждом знаке.
+    pub fn col_cells(&self) -> usize {
+        text::cells_of_graphemes(&self.lines[self.row], self.col)
     }
 
     pub fn scroll(&self) -> usize {
@@ -144,11 +155,13 @@ impl Buffer {
         } else if self.row >= self.scroll + height {
             self.scroll = self.row + 1 - height;
         }
+        // Сдвиг — в КЛЕТКАХ: он и рисуется в клетках, а курсор живёт в графемах.
         let width = width.max(1);
-        if self.col < self.left {
-            self.left = self.col;
-        } else if self.col >= self.left + width {
-            self.left = self.col + 1 - width;
+        let caret = self.col_cells();
+        if caret < self.left {
+            self.left = caret;
+        } else if caret >= self.left + width {
+            self.left = caret + 1 - width;
         }
     }
 
@@ -189,8 +202,9 @@ impl Buffer {
         Outcome::Continue
     }
 
+    /// Длина строки в графемах: столько шагов делает курсор от начала до конца.
     fn line_len(&self) -> usize {
-        self.lines[self.row].chars().count()
+        self.lines[self.row].graphemes(true).count()
     }
 
     /// Правка с запоминанием: снимок кладётся в стек, только если текст правда изменился, иначе
@@ -229,7 +243,7 @@ impl Buffer {
     fn insert(&mut self, text: &str) {
         let byte = self.byte_at(self.col);
         self.lines[self.row].insert_str(byte, text);
-        self.col += text.chars().count();
+        self.col += text.graphemes(true).count();
     }
 
     fn newline(&mut self) {
@@ -250,7 +264,7 @@ impl Buffer {
             // Склейка со строкой выше: хвост переезжает туда, курсор встаёт на стык.
             let tail = self.lines.remove(self.row);
             self.row -= 1;
-            self.col = self.lines[self.row].chars().count();
+            self.col = self.line_len();
             self.lines[self.row].push_str(&tail);
         }
     }
@@ -266,12 +280,16 @@ impl Buffer {
         }
     }
 
+    /// Байтовое смещение после `col` графем — граница, по которой можно резать строку.
+    ///
+    /// По графемам, а не по кодовым точкам: Backspace на «и» с ударением обязан снять обе точки
+    /// сразу, иначе на экране остаётся висящее ударение.
     fn byte_at(&self, col: usize) -> usize {
-        self.lines[self.row]
-            .char_indices()
+        let line = &self.lines[self.row];
+        line.grapheme_indices(true)
             .nth(col)
             .map(|(byte, _)| byte)
-            .unwrap_or(self.lines[self.row].len())
+            .unwrap_or(line.len())
     }
 
     fn step_left(&mut self) {
@@ -473,6 +491,37 @@ mod tests {
         assert_eq!(buffer.text(), "");
         buffer.press(Key::Redo);
         assert_eq!(buffer.text(), "план");
+    }
+
+    /// Backspace снимает составной знак целиком: «и» с ударением — одна графема, и оставлять на
+    /// экране висящее ударение нельзя.
+    #[test]
+    fn backspace_removes_a_whole_grapheme() {
+        let mut buffer = Buffer::from_text("и\u{0301}кс");
+        buffer.press(Key::DocStart);
+        buffer.press(Key::Right);
+        assert_eq!(
+            buffer.col(),
+            1,
+            "курсор прошёл одну графему, а не одну кодовую точку"
+        );
+        buffer.press(Key::Backspace);
+        assert_eq!(buffer.text(), "кс", "ударение осталось на экране висеть");
+    }
+
+    /// Курсор идёт по графемам, а каретка на экране — в клетках: иероглиф занимает две.
+    #[test]
+    fn the_caret_is_measured_in_cells_not_characters() {
+        let mut buffer = Buffer::from_text("日本語");
+        buffer.press(Key::DocStart);
+        assert_eq!(buffer.col(), 0);
+        assert_eq!(buffer.col_cells(), 0);
+        buffer.press(Key::Right);
+        assert_eq!(buffer.col(), 1, "одна графема");
+        assert_eq!(buffer.col_cells(), 2, "но две клетки на экране");
+        buffer.press(Key::End);
+        assert_eq!(buffer.col(), 3);
+        assert_eq!(buffer.col_cells(), 6);
     }
 
     #[test]

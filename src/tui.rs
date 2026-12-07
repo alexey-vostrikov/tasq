@@ -16,6 +16,7 @@ pub mod editor;
 pub mod hits;
 pub mod markdown;
 pub mod model;
+pub mod text;
 pub mod theme;
 
 use std::time::Duration;
@@ -934,14 +935,15 @@ impl Status {
             return None;
         }
 
-        let right: String = if text.chars().count() > inner {
-            let mut cut: String = text.chars().take(inner.saturating_sub(1)).collect();
+        // Режется по клеткам: строка состояния — тоже текст, и иероглиф в ней занимает две.
+        let right: String = if text::cells(text) > inner {
+            let mut cut = text::take_left(text, inner.saturating_sub(1));
             cut.push('…');
             cut
         } else {
             text.to_string()
         };
-        let right_len = right.chars().count();
+        let right_len = text::cells(&right);
         let gap = 1usize;
         let left_room = inner.saturating_sub(right_len + gap);
         let left: String = if counters.is_empty() || left_room < 8 {
@@ -949,10 +951,10 @@ impl Status {
             // Пусть сообщение стоит одно.
             String::new()
         } else {
-            counters.chars().take(left_room).collect()
+            text::take_left(counters, left_room)
         };
         let pad = inner
-            .saturating_sub(left.chars().count())
+            .saturating_sub(text::cells(&left))
             .saturating_sub(right_len);
         let spans = vec![
             Span::styled(" ".repeat(edge), theme.dim_style()),
@@ -1111,7 +1113,8 @@ fn comment_lines(
     // с чужого имени и первая строка таблицы сдвинута на его длину.
     let head = format!("  {}: ", comment.author);
     let compact = matches!(blocks.first(), None | Some(markdown::Block::Paragraph(_)));
-    let budget = compact.then(|| width.saturating_sub(head.chars().count()).max(4));
+    // В клетках: автор с иероглифами в имени занял бы вдвое больше, чем «столько же знаков».
+    let budget = compact.then(|| width.saturating_sub(text::cells(&head)).max(4));
     let rendered = markdown::render(
         &blocks,
         &markdown::Look {
@@ -1168,11 +1171,7 @@ fn comment_lines(
             if index == last {
                 // Подчёркивание тянется до правого края: обрывок под словом читается как
                 // случайность, а линия до края — как граница между комментариями.
-                let len: usize = line
-                    .spans
-                    .iter()
-                    .map(|span| span.content.chars().count())
-                    .sum();
+                let len = markdown::line_cells(&line);
                 if len < width {
                     line.spans.push(Span::styled(
                         " ".repeat(width - len),
@@ -1201,7 +1200,7 @@ fn words_height(text: &str, width: usize) -> usize {
     let mut lines = 1usize;
     let mut used = 0usize;
     for word in text.split_whitespace() {
-        let len = word.chars().count();
+        let len = text::cells(word);
         let fits = if used == 0 {
             len <= width
         } else {
@@ -1381,7 +1380,7 @@ fn draw_editor(
         u16::try_from(height).unwrap_or(1),
     ));
 
-    let (row, col) = (buffer.row(), buffer.col());
+    let row = buffer.row();
     let offset = buffer.scroll();
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(height);
     for index in offset..offset + height {
@@ -1396,7 +1395,9 @@ fn draw_editor(
         };
         let mut line = Line::from(Span::styled(number, theme.dim_style()));
         if index != row {
-            let shown: String = text.chars().skip(buffer.left()).collect();
+            // Сдвиг и обрезка — в клетках: иероглиф занимает две, и строка, обрезанная «по знакам»,
+            // вылезала бы за панель вдвое.
+            let (shown, _) = text::cut_left(text, buffer.left());
             line.push_span(Span::styled(shown, theme.text_style()));
             lines.push(line);
             continue;
@@ -1404,17 +1405,17 @@ fn draw_editor(
         // Строка под курсором собирается из трёх частей: до курсора, символ под ним и остаток.
         // Символ рисуется инверсией — единственный способ показать место ввода в терминале, где
         // нет отдельного значка каретки.
-        let before: String = text
-            .chars()
-            .skip(buffer.left())
-            .take(col.saturating_sub(buffer.left()))
-            .collect();
-        let under: String = text.chars().skip(col).take(1).collect();
-        let after: String = text
-            .chars()
-            .skip(col + under.chars().count())
-            .take(width.saturating_sub(before.chars().count() + under.chars().count()))
-            .collect();
+        // Три части строки считаются в клетках, а режутся по графемам: на экране важно, сколько
+        // места занято, а разрезать иероглиф или составной знак пополам нельзя.
+        let caret = buffer.col_cells();
+        let (visible, skipped) = text::cut_left(text, buffer.left());
+        let before = text::take_left(&visible, caret.saturating_sub(skipped));
+        let rest = &visible[before.len()..];
+        let under = text::first_grapheme(rest);
+        let after = text::take_left(
+            &rest[under.len()..],
+            width.saturating_sub(text::cells(&before) + text::cells(&under)),
+        );
         line.push_span(Span::styled(before, theme.text_style()));
         if under.is_empty() {
             line.push_span(Span::styled(" ", theme.selected_style()));
@@ -1632,15 +1633,15 @@ fn age(iso: &str, now: time::OffsetDateTime) -> String {
 /// имя дерева — единственное, что различает два worktree одного проекта, поэтому усекается
 /// середина, а начало и конец остаются.
 fn short_path(path: &str, width: usize) -> String {
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= width || width < 8 {
+    // Меряется в клетках и режется по графемам: путь с именем каталога на иероглифах — редкость,
+    // но резать составной знак или иероглиф пополам нельзя ни в каком случае.
+    if text::cells(path) <= width || width < 8 {
         return path.to_string();
     }
     let keep = width.saturating_sub(1);
     let head = keep / 2;
-    let tail = keep - head;
-    let left: String = chars[..head].iter().collect();
-    let right: String = chars[chars.len() - tail..].iter().collect();
+    let left = text::take_left(path, head);
+    let right = text::take_right(&path[left.len()..], keep - head);
     format!("{left}…{right}")
 }
 
@@ -1834,16 +1835,7 @@ fn draw_card(
     // Сколько знаков не влезло по ширине: это предел горизонтальной прокрутки. Считается по
     // строкам, а не по самому широкому блоку: сумма переносов не важна, важно, насколько самая
     // длинная строка вышла за панель.
-    let widest = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.chars().count())
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0);
+    let widest = lines.iter().map(markdown::line_cells).max().unwrap_or(0);
     let _ = widest;
     let offset = app.state.card_scroll.min(pane.max);
     // Полосы под таблицами: только у тех, что шире панели, и только пока их строка в окне.
@@ -1917,10 +1909,10 @@ fn comment_highlight(theme: crate::tui::theme::Theme) -> Style {
 fn card_hint(area: ratatui::layout::Rect, theme: crate::tui::theme::Theme) -> Line<'static> {
     const HINT: &str = " m — комментарий, n — заметка, e — правка, Esc — назад ";
     let room = usize::from(area.width.saturating_sub(2)).max(1);
-    let text: String = if HINT.chars().count() <= room {
+    let text: String = if text::cells(HINT) <= room {
         HINT.to_string()
     } else {
-        let mut cut: String = HINT.chars().take(room.saturating_sub(1)).collect();
+        let mut cut = text::take_left(HINT, room.saturating_sub(1));
         cut.push('…');
         cut
     };
@@ -3759,7 +3751,9 @@ mod tests {
         for width in [MIN_ONCE_WIDTH, 80, 140, 200] {
             let frame = render_once_sized(&app, width, false);
             for line in frame.lines() {
-                let length = line.chars().count();
+                // Клетки, а не знаки: иероглиф занимает две, и строка из них при проверке «по
+                // знакам» прошла бы, вылезая за кадр вдвое.
+                let length = text::cells(line);
                 assert!(
                     length <= usize::from(width),
                     "строка шире кадра ({length} > {width}): {line:?}"
@@ -3770,6 +3764,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Описание из иероглифов: кадр не шире окна и текст не теряется.
+    ///
+    /// Раньше ширина считалась в знаках, и такая панель рисовала строку вдвое шире окна: хвост
+    /// уезжал за край, а `Paragraph` молча его обрезал. Проверка в клетках ловит это, проверка в
+    /// знаках — нет, потому что по знакам строка «влезает».
+    #[test]
+    fn a_description_of_ideographs_fits_the_frame_and_keeps_its_text() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "задача".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 1,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        // Карточка, а не панель под канбаном: описание в ней раскладывается тем же
+        // `markdown::render`, и именно там ширина в клетках видна.
+        app.state.mode = model::Mode::Node;
+        app.detail = "日本語のテキストを二列に並べるときの幅を確かめる説明文です".to_string();
+
+        // Терминал задаётся высоким вручную: панель под канбаном занимает пятую часть высоты, и в
+        // кадре на четыре строки её просто нет — проверять было бы нечего.
+        let width = 80u16;
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw(frame, &app);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut drawn = String::new();
+        for y in 0..buffer.area().height {
+            for x in 0..width {
+                drawn.push_str(buffer[(x, y)].symbol());
+            }
+            drawn.push('\n');
+        }
+        // Ширину собранной строки мерить нельзя: в буфере широкий знак стоит в первой клетке, а
+        // вторая — заполнитель, и склейка выглядит вдвое шире, чем есть. Проверяется то, что
+        // действительно может сломаться: широкий знак не разрезан правым краем — иначе на экране
+        // остаётся половина иероглифа.
+        for y in 0..buffer.area().height {
+            let last = buffer[(width - 1, y)].symbol();
+            assert!(
+                text::cells(last) < 2,
+                "широкий знак {last:?} разрезан правым краем в строке {y}: строка {:?}",
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            );
+        }
+        let frame = drawn;
+        // Ничего не потеряно: первый и последний знаки описания дошли до кадра. Пробелы вон —
+        // в буфере вторая клетка широкого знака заполняется пробелом, и склейка выглядит как
+        // «日 本 語», хотя на экране это одно слово.
+        // Рамки тоже вон: между строками панели стоят `│`, и без этого «説明文» и «です» из
+        // соседних строк не склеились бы.
+        const FRAME: &str = "│┌┐└┘├┤┬┴┼─";
+        let compact: String = frame
+            .chars()
+            .filter(|c| !c.is_whitespace() && !FRAME.contains(*c))
+            .collect();
+        assert!(
+            compact.contains("日本語のテキスト"),
+            "начало описания потеряно:\n{frame}"
+        );
+        assert!(
+            compact.contains("説明文です"),
+            "конец описания потерян:\n{frame}"
+        );
     }
 
     /// Длинный список: прокрутка реально применяется, и выбранная строка попадает в кадр.

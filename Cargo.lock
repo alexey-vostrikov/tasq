@@ -1475,6 +1475,8 @@ dependencies = [
  "tiktoken-rs",
  "time",
  "toml_edit",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

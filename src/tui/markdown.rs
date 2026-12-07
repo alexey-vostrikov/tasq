@@ -17,8 +17,10 @@
 //!   строки абзаца. Последняя строка остаётся рваной намеренно — растянутая, она читается как
 //!   отдельный абзац.
 
+use super::text;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Меньше этого столбец таблицы не сжимается: три знака — это уже не текст, а многоточие.
 const MIN_COLUMN: usize = 3;
@@ -136,18 +138,14 @@ fn shift_line(line: Line<'static>, shift: usize) -> Line<'static> {
     let mut left = shift;
     let mut spans: Vec<Span<'static>> = Vec::new();
     for span in line.spans {
-        let len = span.content.chars().count();
+        let len = text::cells(&span.content);
         if left >= len {
             left -= len;
             continue;
         }
-        let text: String = if left == 0 {
-            span.content.to_string()
-        } else {
-            span.content.chars().skip(left).collect()
-        };
-        left = 0;
-        spans.push(Span::styled(text, span.style));
+        let (rest, taken) = text::cut_left(&span.content, left);
+        left -= taken;
+        spans.push(Span::styled(rest, span.style));
     }
     Line::from(spans)
 }
@@ -281,12 +279,26 @@ fn band_line(width: usize, full: usize, offset: usize) -> Line<'static> {
     ))
 }
 
-/// Длина строки в знаках.
+/// Длина готовой строки кадра в клетках.
+///
+/// Публичная, потому что нужна и вне раскладки: нижняя граница панели и разделитель комментариев
+/// меряют ту же ширину и обязаны мерить её так же, иначе линия обрывается на иероглифе.
+pub fn line_cells(line: &Line<'_>) -> usize {
+    line_length(line)
+}
+
+/// Длина строки в клетках терминала.
+///
+/// Клетки, а не знаки: иероглиф занимает две, и строка из десяти иероглифов на экране вдвое шире,
+/// чем «десять знаков». Раскладка, которая считает знаки, рисует её за рамкой.
 fn line_length(line: &Line<'_>) -> usize {
-    line.spans
-        .iter()
-        .map(|span| span.content.chars().count())
-        .sum()
+    text::cells(
+        &line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>(),
+    )
 }
 
 /// Заголовок: `#` от одного до шести и пробел после них.
@@ -412,9 +424,9 @@ pub fn inline(text: &str, base: Style, highlight: Style) -> Vec<Word> {
     words
 }
 
-/// Ширина слова в знаках.
+/// Ширина слова в клетках терминала.
 pub fn word_width(word: &[Run]) -> usize {
-    word.iter().map(|run| run.text.chars().count()).sum()
+    word.iter().map(|run| text::cells(&run.text)).sum()
 }
 
 /// Слово шире полосы режется: длинный адрес без пробелов иначе уехал бы за рамку.
@@ -448,7 +460,7 @@ fn cut_word(word: &[Run], width: usize) -> (Word, Word) {
     let mut tail: Word = Vec::new();
     let mut left = width;
     for run in word {
-        let len = run.text.chars().count();
+        let len = text::cells(&run.text);
         if left == 0 {
             tail.push(run.clone());
             continue;
@@ -458,13 +470,21 @@ fn cut_word(word: &[Run], width: usize) -> (Word, Word) {
             left -= len;
             continue;
         }
-        let cut = run
-            .text
-            .char_indices()
-            .nth(left)
-            .map(|(index, _)| index)
-            .unwrap_or(run.text.len());
-        let (first, rest) = run.text.split_at(cut);
+        // Режется по КЛЕТКАМ и по границам графем: половинка иероглифа на экране — мусорный знак,
+        // а не «половина ширины».
+        let mut first = text::take_left(&run.text, left);
+        if first.is_empty() {
+            // Слово не влезает целиком, а первая графема шире всего остатка: берём её одну, иначе
+            // `fit_words` крутился бы вечно, отрезая пустоту. Строка окажется на клетку шире — это
+            // видно и поправимо, в отличие от зависания.
+            first = run
+                .text
+                .graphemes(true)
+                .next()
+                .unwrap_or_default()
+                .to_string();
+        }
+        let rest = &run.text[first.len()..];
         head.push(Run {
             text: first.to_string(),
             style: run.style,
@@ -690,7 +710,7 @@ fn table_row(
             }
             let cell = runs.get(line);
             let used = cell.map_or(0, |runs| {
-                runs.iter().map(|run| run.text.chars().count()).sum()
+                runs.iter().map(|run| text::cells(&run.text)).sum()
             });
             if let Some(runs) = cell {
                 for run in runs {
@@ -813,6 +833,64 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect()
+    }
+
+    /// Иероглиф занимает ДВЕ клетки: строка из них не должна вылезти за панель.
+    ///
+    /// Проверка в клетках, а не в знаках: старая раскладка считала знаки, и «日本語の» при ширине 4
+    /// давала строку в 8 клеток — вдвое шире панели. Ради этого случая ширина и переехала в клетки.
+    #[test]
+    fn wide_characters_do_not_overflow_the_pane() {
+        let blocks = parse(
+            "日本語のテキストを並べる",
+            Style::default(),
+            Style::default(),
+        );
+        let width = 10;
+        let lines = render(&blocks, &look(width, None, &no_zebra, &no_shift, 0)).lines;
+        assert!(lines.len() > 1, "строка не перенеслась вовсе");
+        for line in &lines {
+            let shown = text(line);
+            assert!(
+                text::cells(&shown) <= width,
+                "строка из иероглифов шире панели: {:?} занимает {} клеток при ширине {width}",
+                shown,
+                text::cells(&shown)
+            );
+        }
+    }
+
+    /// Отрицательный прогон к главной ошибке: «日本語» — это шесть клеток, а не три.
+    #[test]
+    fn a_word_of_ideographs_is_measured_in_cells() {
+        let word = vec![Run {
+            text: "日本語".to_string(),
+            style: Style::default(),
+        }];
+        assert_eq!(word_width(&word), 6);
+        assert_ne!(word_width(&word), "日本語".chars().count());
+    }
+
+    /// Длинное слово из иероглифов режется по графемам, а не посередине знака.
+    #[test]
+    fn an_unbreakable_word_of_ideographs_is_cut_between_graphemes() {
+        let word = vec![Run {
+            text: "日本語のテキスト".to_string(),
+            style: Style::default(),
+        }];
+        let fitted = fit_words(&[word], 4);
+        let joined: String = fitted
+            .iter()
+            .flat_map(|word| word.iter().map(|run| run.text.clone()))
+            .collect();
+        assert_eq!(joined, "日本語のテキスト", "знаки потерялись при резке");
+        for part in &fitted {
+            assert!(
+                word_width(part) <= 4,
+                "кусок шире полосы: {:?}",
+                part.iter().map(|run| run.text.as_str()).collect::<String>()
+            );
+        }
     }
 
     /// Заголовок теряет решётки и получает пустую строку перед собой.

@@ -22,6 +22,11 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 clap_complete = "4.5"
 serde-saphyr = "2.1.1"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "std"] }
+# Ширина текста в клетках терминала и границы графем (TASQDEV-34.10): иероглиф и эмодзи занимают
+# две клетки, комбинирующее ударение — ноль. Оба крейта уже были в дереве через ratatui, так что
+# прямые зависимости не добавляют новых версий.
+unicode-width = "0.2"
+unicode-segmentation = "1.11"
 # Только флаг на SIGTERM/SIGINT/SIGHUP: крейт уже есть в дереве через crossterm, отдельной
 # зависимости «в нагрузку» он не тянет. Нужен, чтобы `kill` не оставлял терминал в raw mode с
 # захваченной мышью — при сигнале размотки стека нет, и `Drop` не срабатывает.
