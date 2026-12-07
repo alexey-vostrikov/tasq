@@ -1,0 +1,354 @@
+//! Равенство результата: экран делает действие — CLI делает то же на такой же базе.
+//!
+//! Три сторожа паритета (`surface_checks`) отвечают, что клавиша есть, названа и идёт в
+//! библиотеку. Совпадения результата они не обещают: экран и `ls` могут позвать `node::list` с
+//! разными полями, и оба будут «работать». Здесь это проверяется на ОДНОЙ фикстуре: две базы
+//! наполняются одинаково, на первой действует экран, на второй — одноимённая команда CLI, и
+//! сравниваются снимки, а не тексты.
+//!
+//! Почему две базы, а не одна с откатом: откат пришлось бы писать руками и он проверял бы сам
+//! себя. Две базы из одной функции-наполнителя — это ровно то условие, которое нужно: различие
+//! может прийти только от проверяемого действия.
+//!
+//! Снимок — намеренно НЕ текстовый вывод: `--json` у CLI и `Node` у экрана описывают одни и те же
+//! поля, но перечисляют их в разном порядке, и сравнение строк ловило бы форматирование. Сверяются
+//! адрес, название, хранимый статус и признак архива.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tasq::tui::app::App;
+use tasq::tui::model::{Intent, Mode};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_tasq")
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("tasq-parity-{tag}-{nanos}"));
+    fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(bin())
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run tasq");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+/// Одна и та же фикстура для обеих половин: проект PAR, три узла с разными статусами,
+/// исполнителями и метками.
+///
+/// Наполнение детерминировано по значимым полям (адрес, название, статус, исполнитель, метка);
+/// время создания у двух баз разное, и это правильно — снимок его не сверяет.
+fn seed(dir: &Path) {
+    let outcome = tasq::db::init(dir, "PAR", "паритет").expect("init");
+    let mut conn = tasq::db::open(Path::new(&outcome.db_path)).expect("open");
+    let project = tasq::project::first_project(&conn).expect("project");
+    for title in ["первый узел", "второй узел", "третий узел"] {
+        tasq::node::create(
+            &mut conn,
+            &project,
+            tasq::node::NewNode {
+                parent: None,
+                title,
+                kind: None,
+                description: None,
+                priority: None,
+                due_date: None,
+                estimated_hours: None,
+                weight: None,
+                source_ref: None,
+                branch: None,
+                worktree: None,
+                tags: None,
+            },
+        )
+        .expect("узел");
+    }
+    conn.execute(
+        "UPDATE nodes SET assigned_to = 'agent-a', metadata = '{\"tags\":[\"api\"]}' WHERE path = '1'",
+        [],
+    )
+    .expect("первый");
+    conn.execute(
+        "UPDATE nodes SET assigned_to = 'agent-b', metadata = '{\"tags\":[\"dns\"]}' WHERE path = '2'",
+        [],
+    )
+    .expect("второй");
+    conn.execute("UPDATE nodes SET status = 'done' WHERE path = '3'", [])
+        .expect("третий");
+}
+
+/// Снимок базы: адрес, название, хранимый статус, признак архива.
+///
+/// Порядок сортируется: доска переставляет строки по статусу и названию, а сравнение наборов не
+/// должно зависеть от порядка показа.
+fn snapshot(dir: &Path) -> Vec<(String, String, String, bool)> {
+    let db = dir.join(".tasq").join("tasq.db");
+    let conn = tasq::db::open(&db).expect("open");
+    let project = tasq::project::first_project(&conn).expect("project");
+    let nodes = tasq::node::list(
+        &conn,
+        &project,
+        &tasq::node::Filter {
+            include_archived: true,
+            include_deleted: true,
+            ..tasq::node::Filter::default()
+        },
+    )
+    .expect("list");
+    let mut out: Vec<(String, String, String, bool)> = nodes
+        .into_iter()
+        .map(|node| {
+            (
+                node.dot_id,
+                node.title,
+                node.status,
+                node.archived_at.is_some(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn open_app(dir: &Path) -> (rusqlite::Connection, tasq::project::Project, App) {
+    let db = dir.join(".tasq").join("tasq.db");
+    let conn = tasq::db::open(&db).expect("open");
+    let project = tasq::project::first_project(&conn).expect("project");
+    let board = tasq::overview::board(&conn, &project).expect("board");
+    let app = App::with_session(board, "sess-parity");
+    (conn, project, app)
+}
+
+/// Вставка с экрана кладёт узел туда же и с теми же полями, что `add` из CLI.
+///
+/// Проверяется не только появление узла, но и его место в дереве: форма при открытии запоминает
+/// родителя, и забыть его — ровно та поломка, которую экранный тест внутри `App` не увидит, потому
+/// что сравнивает сам с собой.
+#[test]
+fn an_insert_from_the_screen_lands_where_add_lands() {
+    let screen_dir = temp_dir("add-screen");
+    let cli_dir = temp_dir("add-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    assert!(app.select_by_id("PAR-1"), "курсор не встал");
+    app.perform(&mut conn, &project, Intent::Insert);
+    assert_eq!(app.state.mode, Mode::Form, "форма не открылась");
+    app.state.fields[0].value = "узел из формы".to_string();
+    app.perform(&mut conn, &project, Intent::SubmitForm);
+
+    let (code, _stdout, stderr) = run(&cli_dir, &["add", "узел из формы", "--parent", "PAR-1"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+
+    let mut from_screen = snapshot(&screen_dir);
+    let mut from_cli = snapshot(&cli_dir);
+    // Время создания и путь проекта у двух баз разные, но адреса и поля обязаны совпасть целиком.
+    from_screen.sort();
+    from_cli.sort();
+    assert_eq!(
+        from_screen, from_cli,
+        "вставка с экрана разошлась с `add --parent`"
+    );
+    assert!(
+        from_screen
+            .iter()
+            .any(|(dot, ..)| dot.starts_with("PAR-1.")),
+        "новый узел не лёг под курсор: {from_screen:?}"
+    );
+}
+
+/// Архив с карточки совпадает с `archive` из CLI — включая обратный ход.
+#[test]
+fn archiving_from_the_card_matches_the_cli() {
+    let screen_dir = temp_dir("arch-screen");
+    let cli_dir = temp_dir("arch-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    assert!(app.select_by_id("PAR-2"), "курсор не встал");
+    app.state.mode = Mode::Node;
+    app.perform(&mut conn, &project, Intent::ArchiveNode);
+
+    let (code, _stdout, stderr) = run(&cli_dir, &["archive", "PAR-2"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+
+    assert_eq!(
+        snapshot(&screen_dir),
+        snapshot(&cli_dir),
+        "архив с экрана разошёлся с `archive`"
+    );
+
+    // Обратный ход: `A` в карточке снимает архив, `archive --undo` — тоже.
+    //
+    // Показ архива включается намеренно: после первой архивации узел уходит с доски, и курсор
+    // подтягивается к соседней строке — второе нажатие `A` архивировало бы ДРУГОЙ узел. Это
+    // поведение экрана, а не ошибка, но тест обязан ставить курсор заново, иначе проверял бы
+    // не то, что написал.
+    app.perform(&mut conn, &project, Intent::ToggleArchived);
+    assert!(app.select_by_id("PAR-2"), "архивный узел не виден");
+    app.state.mode = Mode::Node;
+    app.perform(&mut conn, &project, Intent::ArchiveNode);
+    let (code, _stdout, stderr) = run(&cli_dir, &["archive", "PAR-2", "--undo"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    assert_eq!(
+        snapshot(&screen_dir),
+        snapshot(&cli_dir),
+        "снятие архива с экрана разошлось с `archive --undo`"
+    );
+}
+
+/// Аренда с доски совпадает с `claim`: узел переходит в `in_progress`, держатель тот же.
+#[test]
+fn claiming_from_the_board_matches_the_cli() {
+    let screen_dir = temp_dir("claim-screen");
+    let cli_dir = temp_dir("claim-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    assert!(app.select_by_id("PAR-1"), "курсор не встал");
+    app.perform(&mut conn, &project, Intent::Claim);
+
+    let (code, _stdout, stderr) = run(
+        &cli_dir,
+        &["claim", "PAR-1", "--holder", "sess-parity", "--ttl", "3600"],
+    );
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+
+    // Эффективный статус виден только через представление, поэтому сравнивается он, а не
+    // хранимый: `claim` не переписывает `status`, он заводит аренду.
+    //
+    // Держатель сравнивается по ФАКТУ, а не по имени: экран подписывает аренду постоянным
+    // `tui` (он один, и различать сессии в нём нечем), CLI — тем, что дали флагом. Это
+    // осознанное различие, и подменять его совпадением значило бы требовать от экрана имени,
+    // которого у него нет.
+    let held = |dir: &Path| -> Vec<(String, String, bool)> {
+        let db = dir.join(".tasq").join("tasq.db");
+        let conn = tasq::db::open(&db).expect("open");
+        let project = tasq::project::first_project(&conn).expect("project");
+        let mut rows: Vec<(String, String, bool)> =
+            tasq::node::list(&conn, &project, &tasq::node::Filter::default())
+                .expect("list")
+                .into_iter()
+                .map(|node| {
+                    (
+                        node.dot_id,
+                        node.effective_status,
+                        node.lease_holder.is_some(),
+                    )
+                })
+                .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        held(&screen_dir),
+        held(&cli_dir),
+        "аренда с экрана разошлась с `claim`"
+    );
+}
+
+/// Фильтр доски и `ls` с теми же условиями дают один набор адресов.
+///
+/// Это то же правило, что проверено внутри `App` (33.7), но здесь оно проверено ЧЕРЕЗ CLI: раньше
+/// экран сверялся с `node::list` напрямую, то есть с той половиной, которую сам и вызывает.
+#[test]
+fn the_board_filter_matches_ls_by_status_and_tag() {
+    let screen_dir = temp_dir("filter-screen");
+    let cli_dir = temp_dir("filter-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    // Метка `api` стоит только у первого узла.
+    app.perform(&mut conn, &project, Intent::FilterOpen);
+    assert_eq!(app.state.mode, Mode::Filter, "панель не открылась");
+    app.state.fields[1].value = "api".to_string();
+    app.perform(&mut conn, &project, Intent::SubmitForm);
+    let mut from_screen: Vec<String> = app
+        .board
+        .columns
+        .iter()
+        .flat_map(|column| column.rows.iter().map(|row| row.dot_id.clone()))
+        .collect();
+    from_screen.sort();
+
+    let (code, stdout, stderr) = run(&cli_dir, &["ls", "--tag", "api", "--json"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let mut from_cli: Vec<String> = value
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|row| row["dot_id"].as_str().expect("dot_id").to_string())
+        .collect();
+    from_cli.sort();
+
+    assert_eq!(from_screen, from_cli, "фильтр доски разошёлся с `ls --tag`");
+    assert_eq!(
+        from_screen,
+        vec!["PAR-1".to_string()],
+        "фильтр взял не тот узел"
+    );
+
+    // Отрицательный прогон внутри проверки: другая метка обязана дать ДРУГОЙ набор. Без этого
+    // сравнение выше проходило бы и на фильтре, который ничего не отбирает.
+    app.perform(&mut conn, &project, Intent::FilterOpen);
+    app.state.fields[1].value = "dns".to_string();
+    app.perform(&mut conn, &project, Intent::SubmitForm);
+    let other: Vec<String> = app
+        .board
+        .columns
+        .iter()
+        .flat_map(|column| column.rows.iter().map(|row| row.dot_id.clone()))
+        .collect();
+    assert_eq!(
+        other,
+        vec!["PAR-2".to_string()],
+        "смена метки не сменила набор — сравнение нечувствительно"
+    );
+}
+
+/// Отрицательный прогон: сравнение снимков ловит расхождение.
+///
+/// Без него сторожа выше можно было бы «починить» сравнением пустого с пустым: тогда любой
+/// разошедшийся фильтр проходил бы зелёным. Здесь две заведомо разные базы обязаны дать разные
+/// снимки, и разница обязана быть в адресах, а не в форматировании.
+#[test]
+fn the_comparison_actually_notices_a_difference() {
+    let left = temp_dir("neg-left");
+    let right = temp_dir("neg-right");
+    seed(&left);
+    seed(&right);
+
+    // На правой базе узел уходит в архив: снимки обязаны разойтись ровно на нём.
+    let (code, _stdout, stderr) = run(&right, &["archive", "PAR-3"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+
+    let a = snapshot(&left);
+    let b = snapshot(&right);
+    assert_ne!(a, b, "снимок не заметил архива — сравнение пустое");
+    let differing: Vec<_> = a
+        .iter()
+        .zip(b.iter())
+        .filter(|(one, two)| one != two)
+        .collect();
+    assert_eq!(differing.len(), 1, "разошлось не одно поле: {differing:?}");
+}
