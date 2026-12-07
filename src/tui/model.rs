@@ -218,6 +218,8 @@ pub enum Intent {
     Editor(Key),
     /// Отказ от набранного в редакторе, подтверждённый человеком.
     EditorDiscard,
+    /// Правка комментария под номером в карточке (1 — последний написанный).
+    EditComment(usize),
 }
 
 /// Намерение по режиму и клавише; `None` — клавиша здесь ничего не значит.
@@ -337,6 +339,10 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // Insert в карточке — новый комментарий: клавиша одна и та же на обоих экранах,
                 // разница только в том, что вставляется.
                 K::Insert => Some(I::AddComment),
+                // Цифра открывает комментарий под этим номером на правку. Цифры свободны: статус
+                // выбирается ими только на своём экране (`Mode::Status`), и здесь они ничего не
+                // значили.
+                K::Char(d @ '1'..='5') => Some(I::EditComment(d as usize - '1' as usize)),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -555,7 +561,7 @@ impl State {
         match intent {
             // Редактор многострочного текста живёт на экране (`App`): у модели нет ни буфера, ни
             // решения, что делать с нажатием, — её дело назвать намерение, а не исполнять его.
-            I::EditText | I::Editor(_) | I::EditorDiscard => O::Act(intent),
+            I::EditText | I::Editor(_) | I::EditorDiscard | I::EditComment(_) => O::Act(intent),
             I::MoveDown => self.step(1),
             I::MoveUp => self.step(-1),
             I::ColumnRight => self.shift_column(1),
@@ -984,6 +990,31 @@ mod tests {
         assert_eq!(state.apply(I::Insert), Outcome::Act(I::Insert));
         state.mode = Mode::Node;
         assert_eq!(state.apply(I::AddComment), Outcome::Act(I::AddComment));
+    }
+
+    /// Цифра в карточке открывает комментарий под этим номером; на доске цифры свободны.
+    ///
+    /// Проверяются обе стороны: и что нажатие доходит до правки, и что на доске оно молчит —
+    /// иначе цифра начнёт открывать комментарий там, где комментариев нет.
+    #[test]
+    fn a_digit_in_the_card_opens_that_comment() {
+        for (digit, index) in [('1', 0), ('2', 1), ('5', 4)] {
+            assert_eq!(
+                intent(Mode::Node, K::Char(digit)),
+                Some(I::EditComment(index)),
+                "{digit}"
+            );
+        }
+        // Шестёрка и дальше номеров не имеет: карточка показывает пять последних.
+        assert_eq!(intent(Mode::Node, K::Char('6')), None);
+        assert_eq!(intent(Mode::Board, K::Char('1')), None);
+
+        let mut state = State::new(vec![1]);
+        state.mode = Mode::Node;
+        assert_eq!(
+            state.apply(I::EditComment(2)),
+            Outcome::Act(I::EditComment(2))
+        );
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

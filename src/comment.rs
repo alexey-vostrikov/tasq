@@ -21,10 +21,18 @@ pub struct Comment {
     pub deleted_by: Option<String>,
     pub delete_reason: Option<String>,
     pub created_at: String,
+    /// Когда текст правили в последний раз; `None` — не правили.
+    ///
+    /// Берётся из журнала, а не из колонки: журнал уже хранит каждую правку с временем и актором, и
+    /// второй такой же факт в самой таблице разошёлся бы с ним на первой же правке, сделанной не
+    /// через `comment::edit`.
+    pub edited_at: Option<String>,
 }
 
 const SELECT: &str = "SELECT c.id, c.author, c.content, c.is_deleted, c.deleted_at,
-        c.deleted_by, c.delete_reason, c.created_at, n.path
+        c.deleted_by, c.delete_reason, c.created_at, n.path,
+        (SELECT MAX(a.created_at) FROM activity_log a
+          WHERE a.entity_type = 'comment' AND a.entity_id = c.id AND a.action = 'update')
    FROM comments c JOIN nodes n ON n.id = c.node_id";
 
 fn map_row(row: &rusqlite::Row<'_>, project: &Project) -> rusqlite::Result<Comment> {
@@ -39,6 +47,7 @@ fn map_row(row: &rusqlite::Row<'_>, project: &Project) -> rusqlite::Result<Comme
         deleted_by: row.get(5)?,
         delete_reason: row.get(6)?,
         created_at: row.get(7)?,
+        edited_at: row.get(9)?,
     })
 }
 

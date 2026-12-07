@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 44. Доступно с экрана: 17 (39 %). Недоступно с причиной: 27.
+Операций в каталоге: 44. Доступно с экрана: 18 (41 %). Недоступно с причиной: 26.
 
 ## Операции
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | `activity_log` | `log` | full, core, agent, read-only | нет: экрана журнала нет; план TASQDEV-33.6 |
 | `comment_add` | `comment add` | full, core, agent | карточка: m, Insert |
-| `comment_delete` | `comment rm` | full | нет: с экрана комментарий только создаётся и правится; план TASQDEV-34.4 |
+| `comment_delete` | `comment rm` | full | нет: удаление комментария с экрана не сделано; план TASQDEV-34.11 |
 | `comment_list` | `comment ls` | full, core, agent, read-only | карточка |
 | `node_archive` | `archive` | full, agent | карточка: A |
 | `node_batch_update` | `bulk set` | full, core | нет: пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3 |
@@ -51,7 +51,7 @@
 | `template_list` | `template ls` | full | нет: шаблонов с экрана нет; план TASQDEV-33.8 |
 | `template_save` | `template save` | full | нет: шаблонов с экрана нет; план TASQDEV-33.8 |
 | `tasq_stats` | `stat` | full, core, agent, read-only | нет: экран отдаёт свои счётчики флагом `--stats`, полный отчёт — в CLI |
-| `comment_update` | `comment edit` | full | нет: правки комментария с экрана нет; план TASQDEV-34.4 |
+| `comment_update` | `comment edit` | full | карточка: 1, 2, 3, 4, 5 |
 
 ## Что здесь не паритет
 

@@ -1882,7 +1882,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("comment edit"),
-        tui: None,
+        tui: Some("карточка: 1, 2, 3, 4, 5"),
     },
 ];
 
@@ -1986,11 +1986,7 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     ("activity_log", "экрана журнала нет; план TASQDEV-33.6"),
     (
         "comment_delete",
-        "с экрана комментарий только создаётся и правится; план TASQDEV-34.4",
-    ),
-    (
-        "comment_update",
-        "правки комментария с экрана нет; план TASQDEV-34.4",
+        "удаление комментария с экрана не сделано; план TASQDEV-34.11",
     ),
     (
         "node_batch_update",

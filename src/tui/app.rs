@@ -43,12 +43,19 @@ pub enum Level {
 /// автора), рисованию нужны обе части по отдельности — склейка уже не даёт их разделить.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
+    /// Идентификатор в базе: по нему открывается правка.
+    pub id: i64,
+    /// Номер в карточке — тот, что набран цифрой для правки. `None` — список показан без номеров.
+    pub number: Option<usize>,
     pub author: String,
     pub text: String,
     /// Когда написан: карточка сравнивает его с `updated_at` узла. Комментарий `updated_at` не
     /// двигает, и без этой даты «последнее изменение» показывало бы правку описания, которой не
     /// было.
     pub created_at: String,
+    /// Когда текст правили; `None` — не правили. Из журнала, а не из колонки: журнал и есть
+    /// запись правок.
+    pub edited_at: Option<String>,
 }
 
 /// Что карточка знает о выбранном узле помимо доски: даты и путь рабочего дерева.
@@ -123,6 +130,11 @@ pub struct App {
     pub editor_field: Option<String>,
     /// Текст поля на момент открытия: по нему видно, есть ли что терять при отмене.
     pub editor_original: String,
+    /// Комментарий, который правится: `None` — редактор пишет в поле формы.
+    ///
+    /// Отдельно от названия поля, потому что правка комментария идёт не в поле, а в базу, и её
+    /// запись — `comment::edit`, а не значение формы.
+    pub editor_comment: Option<i64>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -208,6 +220,7 @@ impl App {
             editor: None,
             editor_field: None,
             editor_original: String::new(),
+            editor_comment: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -457,11 +470,16 @@ impl App {
             {
                 self.meta.commented_at = Some(last.created_at.clone());
             }
-            for comment in comments.into_iter().rev().take(5) {
+            // Номера идут по порядку показа: 1 — последний написанный. Пять последних — столько же,
+            // сколько цифр на клавиатуре без риска спутать: дальше начинается «1» и «10».
+            for (index, comment) in comments.into_iter().rev().take(5).enumerate() {
                 self.comments.push(Comment {
+                    id: comment.id,
+                    number: Some(index + 1),
                     author: comment.author.unwrap_or_else(|| "-".to_string()),
                     text: comment.content,
                     created_at: comment.created_at,
+                    edited_at: comment.edited_at,
                 });
             }
         }
@@ -490,14 +508,39 @@ impl App {
         let value = self.field(&label).unwrap_or_default().to_string();
         self.editor = Some(super::editor::Buffer::from_text(&value));
         self.editor_field = Some(label);
+        self.editor_comment = None;
         self.editor_original = value;
         self.editor_preview = true;
         self.editor_return = self.state.mode;
         self.state.mode = Mode::Editor;
     }
 
+    /// Открывает комментарий под номером в редакторе.
+    ///
+    /// Тот же экран, что и у описания: две разметки — это две разные привычки правки, и человек,
+    /// научившийся одной, не должен переучиваться ради комментария.
+    pub fn open_comment_editor(&mut self, index: usize) {
+        let Some(comment) = self.comments.get(index) else {
+            self.fail(format!("комментария №{} нет в карточке", index + 1));
+            return;
+        };
+        let (id, text) = (comment.id, comment.text.clone());
+        self.editor = Some(super::editor::Buffer::from_text(&text));
+        self.editor_field = Some("комментарий".to_string());
+        self.editor_comment = Some(id);
+        self.editor_original = text;
+        self.editor_preview = true;
+        self.editor_return = self.state.mode;
+        self.state.mode = Mode::Editor;
+    }
+
     /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
-    fn editor_key(&mut self, key: Key, _project: &crate::project::Project) {
+    fn editor_key(
+        &mut self,
+        key: Key,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+    ) {
         // Ctrl+P переключает предпросмотр и до буфера не доходит: это вид экрана, а не текст.
         if key == Key::Ctrl('p') {
             self.editor_preview = !self.editor_preview;
@@ -514,6 +557,21 @@ impl App {
             }
             super::editor::Outcome::Accept => {
                 let text = buffer.text();
+                // Правка комментария пишется в базу сразу: у неё нет «поля формы», которое надо
+                // заполнить, и откладывать запись до Enter формы значило бы держать правку в
+                // памяти экрана, где её никто не видит.
+                if let Some(id) = self.editor_comment {
+                    if text.trim().is_empty() {
+                        self.fail("пустой комментарий не сохраняется: удалять надо отдельно");
+                        return;
+                    }
+                    let result = crate::comment::edit(conn, project, id, text.trim_end(), "tui");
+                    match result {
+                        Ok(_) => self.close_editor(Some("комментарий".to_string())),
+                        Err(err) => self.fail(describe(&err)),
+                    }
+                    return;
+                }
                 let label = self.editor_field.clone().unwrap_or_default();
                 if let Some(field) = self
                     .state
@@ -549,6 +607,7 @@ impl App {
     fn close_editor(&mut self, saved: Option<String>) {
         self.editor = None;
         self.editor_field = None;
+        self.editor_comment = None;
         self.state.mode = self.editor_return;
         match saved {
             Some(label) => self.info(format!("{label}: текст записан, Enter — сохранить")),
@@ -1611,12 +1670,16 @@ impl App {
                 self.open_editor();
                 return Outcome::Redraw;
             }
+            Intent::EditComment(index) => {
+                self.open_comment_editor(index);
+                return Outcome::Redraw;
+            }
             Intent::EditorDiscard => {
                 self.close_editor(None);
                 return Outcome::Redraw;
             }
             Intent::Editor(key) => {
-                self.editor_key(key, project);
+                self.editor_key(key, conn, project);
                 return Outcome::Redraw;
             }
             Intent::NextTheme => {
@@ -2432,6 +2495,9 @@ mod tests {
         let mut app = App::new(board);
         app.state.mode = model::Mode::Node;
         app.comments = vec![Comment {
+            id: 1,
+            number: None,
+            edited_at: None,
             author: "hermes".to_string(),
             text: "| ключ | инфраструктурная | ответственность |\n|---|---|---|\n| a | разработческая | эксплуатационная |".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
@@ -4083,6 +4149,106 @@ mod tests {
             "отказ не назван: {:?}",
             app.message
         );
+    }
+
+    /// Комментарий правится с экрана: номер открывает редактор, Ctrl+S пишет в базу.
+    ///
+    /// Дата создания остаётся прежней — правка не переписывает историю, — а признак правки
+    /// появляется из журнала.
+    #[test]
+    fn a_comment_is_edited_from_the_card() {
+        let (mut conn, project) = simple("comment-edit");
+        let node = crate::node::resolve(&conn, &project, "EDT-1").expect("узел");
+        crate::comment::add(&mut conn, &project, &node.dot_id, "старый текст", "hermes")
+            .expect("комментарий");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-comment-edit");
+        app.state.mode = Mode::Node;
+        app.reload_card(&conn, &project).expect("карточка");
+
+        let before = app
+            .comments
+            .first()
+            .expect("комментарий в карточке")
+            .created_at
+            .clone();
+        assert_eq!(app.comments[0].number, Some(1), "номер не поставлен");
+
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+        assert_eq!(app.state.mode, Mode::Editor, "редактор не открылся");
+        assert_eq!(
+            app.editor.as_ref().map(|buffer| buffer.text()),
+            Some("старый текст".to_string()),
+            "в редактор попал не тот текст"
+        );
+
+        // Дописываем в конец и сохраняем.
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::DocEnd));
+        for c in " — правка".chars() {
+            app.perform(&mut conn, &project, Intent::Editor(model::Key::Char(c)));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
+        assert_eq!(
+            app.state.mode,
+            Mode::Node,
+            "после записи не вернулись в карточку"
+        );
+
+        // В базе: текст новый, дата создания прежняя, правка в журнале.
+        let comments = crate::comment::list(&conn, &project, &node.dot_id, false).expect("список");
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].content, "старый текст — правка");
+        assert_eq!(
+            comments[0].created_at, before,
+            "правка переписала дату создания"
+        );
+        assert!(
+            comments[0].edited_at.is_some(),
+            "правка не попала в журнал: {:?}",
+            comments[0]
+        );
+
+        // И в карточке он теперь помечен как правленый.
+        app.reload_card(&conn, &project).expect("карточка");
+        assert!(
+            app.comments[0].edited_at.is_some(),
+            "карточка не знает, что комментарий правили"
+        );
+    }
+
+    /// Пустой текст не сохраняется: удаление — отдельное действие, и стереть комментарий
+    /// «протиранием» текста не должно получаться случайно.
+    #[test]
+    fn an_empty_comment_is_not_saved_from_the_editor() {
+        let (mut conn, project) = simple("comment-empty");
+        let node = crate::node::resolve(&conn, &project, "EDT-1").expect("узел");
+        crate::comment::add(&mut conn, &project, &node.dot_id, "текст", "hermes").expect("комм");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-comment-empty");
+        app.state.mode = Mode::Node;
+        app.reload_card(&conn, &project).expect("карточка");
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+
+        for _ in 0..5 {
+            app.perform(&mut conn, &project, Intent::Editor(model::Key::Backspace));
+        }
+        app.perform(&mut conn, &project, Intent::Editor(model::Key::Ctrl('s')));
+
+        assert_eq!(
+            app.state.mode,
+            Mode::Editor,
+            "редактор закрылся на пустом тексте"
+        );
+        assert!(
+            app.message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("пустой"),
+            "отказ не назван: {:?}",
+            app.message
+        );
+        let comments = crate::comment::list(&conn, &project, &node.dot_id, false).expect("список");
+        assert_eq!(comments[0].content, "текст", "текст всё-таки переписан");
     }
 
     /// Запись формы без единой правки не трогает узел: `updated_at` — это «когда над задачей

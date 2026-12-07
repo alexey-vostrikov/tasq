@@ -992,8 +992,8 @@ const HELP_LINES: &[(&str, &str)] = &[
 ];
 
 /// В карточке те же клавиши значат другое — об этом одна строка, а не второй список.
-const HELP_CARD_NOTE: &str = "в карточке: j/k и PgUp/PgDn листают текст, m — комментарий. В форме и в карточке Ctrl+E \
-     открывает многострочный редактор с предпросмотром: Ctrl+S — записать в поле, Esc — отменить";
+const HELP_CARD_NOTE: &str = "в карточке: j/k и PgUp/PgDn листают текст, m — новый комментарий, 1-5 — правка \
+     показанного. Ctrl+E открывает многострочный редактор с предпросмотром: Ctrl+S — записать, Esc — отменить";
 
 /// Прямоугольник справки: по центру экрана, не больше содержимого.
 ///
@@ -1112,7 +1112,19 @@ fn comment_lines(
     // Автор встаёт в начало первой строки, если она текстовая: «  hermes: смотри таблицу» читается
     // как реплика. Перед таблицей и заголовком он идёт отдельной строкой — иначе сетка начинается
     // с чужого имени и первая строка таблицы сдвинута на его длину.
-    let head = format!("  {}: ", comment.author);
+    // Номер в начале — вход в правку: цифру видно, и по ней открывается редактор. Без него
+    // правка существующего комментария была бы недостижима с экрана вовсе.
+    // Правленый комментарий помечается: иначе исправленная реплика читается как исходная, и
+    // спорят с текстом, которого уже не было.
+    let mark = if comment.edited_at.is_some() {
+        " (изменён)"
+    } else {
+        ""
+    };
+    let head = match comment.number {
+        Some(number) => format!("{} {}{mark}: ", number, comment.author),
+        None => format!("  {}{mark}: ", comment.author),
+    };
     let compact = matches!(blocks.first(), None | Some(markdown::Block::Paragraph(_)));
     // В клетках: автор с иероглифами в имени занял бы вдвое больше, чем «столько же знаков».
     let budget = compact.then(|| width.saturating_sub(text::cells(&head)).max(4));
@@ -1145,7 +1157,10 @@ fn comment_lines(
         rows.insert(
             0,
             Line::from(Span::styled(
-                format!("  {}:", comment.author),
+                match comment.number {
+                    Some(number) => format!("{} {}{mark}", number, comment.author),
+                    None => format!("  {}{mark}:", comment.author),
+                },
                 style.add_modifier(Modifier::BOLD),
             )),
         );
@@ -1932,7 +1947,7 @@ fn comment_highlight(theme: crate::tui::theme::Theme) -> Style {
 /// панели или за край экрана. Многоточие ставится, только если что-то действительно отрезали —
 /// «обрывок без знака» читается как опечатка.
 fn card_hint(area: ratatui::layout::Rect, theme: crate::tui::theme::Theme) -> Line<'static> {
-    const HINT: &str = " m — комментарий, n — заметка, e — правка, Esc — назад ";
+    const HINT: &str = " m — комментарий, 1-5 — правка, e — узел, Esc — назад ";
     let room = usize::from(area.width.saturating_sub(2)).max(1);
     let text: String = if text::cells(HINT) <= room {
         HINT.to_string()
@@ -2682,11 +2697,17 @@ mod tests {
         // сообщения подряд читаются как одно.
         app.comments = vec![
             app::Comment {
+                id: 1,
+                number: None,
+                edited_at: None,
                 author: "hermes".to_string(),
                 text: "первый комментарий, длинный настолько, что переносится".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
             },
             app::Comment {
+                id: 1,
+                number: None,
+                edited_at: None,
                 author: "hermes".to_string(),
                 text: "второй".to_string(),
                 created_at: "2026-12-05T10:00:00.000Z".to_string(),
@@ -2743,9 +2764,60 @@ mod tests {
     ///
     /// Выравнивание продолжений под текстом выглядело как второй отступ — в панели шириной
     /// сорок колонок это десять столбцов пустоты на каждой перенесённой строке.
+    /// Карточка показывает номер и признак правки: по номеру открывается редактор, а пометка
+    /// отделяет исправленную реплику от исходной.
+    #[test]
+    fn a_comment_carries_its_number_and_the_edit_mark() {
+        let edited = app::Comment {
+            id: 7,
+            number: Some(2),
+            edited_at: Some("2026-12-06T10:00:00.000Z".to_string()),
+            author: "hermes".to_string(),
+            text: "исправлено".to_string(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
+        };
+        let (lines, _) = comment_lines(
+            &edited,
+            40,
+            Style::default(),
+            Style::default(),
+            &|_| Color::Reset,
+            &|_| 0,
+            0,
+        );
+        let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(first.starts_with("2 hermes (изменён): "), "{first:?}");
+
+        let clean = app::Comment {
+            id: 8,
+            number: Some(1),
+            edited_at: None,
+            author: "hermes".to_string(),
+            text: "как было".to_string(),
+            created_at: "2026-12-05T10:00:00.000Z".to_string(),
+        };
+        let (lines, _) = comment_lines(
+            &clean,
+            40,
+            Style::default(),
+            Style::default(),
+            &|_| Color::Reset,
+            &|_| 0,
+            0,
+        );
+        let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            first.starts_with("1 hermes: "),
+            "пометка у неправленого: {first:?}"
+        );
+    }
+
     #[test]
     fn a_wrapped_comment_starts_continuations_at_the_edge() {
         let comment = app::Comment {
+            id: 1,
+            number: None,
+            edited_at: None,
             author: "hermes".to_string(),
             text: "одно два три четыре пять шесть семь восемь девять десять".to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
@@ -2780,6 +2852,9 @@ mod tests {
     #[test]
     fn an_empty_comment_still_takes_one_underlined_line() {
         let comment = app::Comment {
+            id: 1,
+            number: None,
+            edited_at: None,
             author: "hermes".to_string(),
             text: String::new(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
@@ -2826,6 +2901,9 @@ mod tests {
         let mut app = app::App::new(board);
         app.state.mode = model::Mode::Node;
         app.comments = vec![app::Comment {
+            id: 1,
+            number: None,
+            edited_at: None,
             author: "hermes".to_string(),
             text: text.to_string(),
             created_at: "2026-12-05T10:00:00.000Z".to_string(),
