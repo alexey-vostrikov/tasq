@@ -922,7 +922,7 @@ enum DepCommand {
     Graph {
         reference: String,
         /// How deep to walk the blockers chain
-        #[arg(long, default_value_t = 3)]
+        #[arg(long, default_value_t = crate::edge::GRAPH_DEPTH)]
         depth: i64,
         /// Print a Mermaid diagram instead of a table
         #[arg(long)]

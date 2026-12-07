@@ -224,21 +224,42 @@ pub enum Intent {
     /// экран по самому комментарию, у модели о базе нечего знать.
     EditComment(usize),
     /// Взвести действие для следующей цифры: `x` спрашивает «какой удалить».
-    ArmComment(CommentAction),
+    ArmCard(CardAction),
     /// Удаление комментария под номером — после подтверждения.
     DeleteComment(usize),
+    /// Снять зависимость под номером из раздела «ждёт».
+    UnlinkBlocker(usize),
+    /// Открыть поиск узла, от которого этот узел будет зависеть.
+    LinkBlocker,
+    /// Поиск с назначением: найденный узел станет блокером текущего.
+    ///
+    /// Не отдельный режим, а та же строка поиска: у неё уже есть ввод, список результатов и
+    /// выбор стрелками, и второй такой экран разошёлся бы с первым при первой же правке.
+    SearchPurpose(SearchPurpose),
+}
+
+/// Зачем открыт поиск.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchPurpose {
+    /// Открыть найденный узел — обычное поведение.
+    #[default]
+    Open,
+    /// Сделать найденный узел блокером того, что открыт в карточке.
+    Blocker,
 }
 
 /// Что сделает цифра в карточке, когда её нажмут.
 ///
-/// Цифры одни на все действия, поэтому действие взводится отдельной клавишей: `x` — удалить,
-/// иначе `1` значило бы «правь» и «удали» одновременно. Взвод снимается первой же цифрой и `Esc`,
-/// иначе клавиша, нажатая минуту назад, сработала бы при следующей правке.
+/// Цифры одни на все действия, поэтому действие взводится отдельной клавишей: `x` — удалить
+/// комментарий, `L` — снять зависимость. Иначе `1` значило бы «правь», «удали» и «сними» сразу.
+/// Взвод снимается первой же цифрой, `Esc` и любым посторонним нажатием — иначе клавиша, нажатая
+/// минуту назад, сработала бы при следующей правке.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CommentAction {
+pub enum CardAction {
     #[default]
     Edit,
     Delete,
+    Unlink,
 }
 
 /// Намерение по режиму и клавише; `None` — клавиша здесь ничего не значит.
@@ -360,11 +381,15 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 K::Insert => Some(I::AddComment),
                 // `x` взводит удаление: цифры одни на все действия комментария, поэтому само
                 // действие называется заранее и снимается первой же цифрой.
-                K::Char('x') => Some(I::ArmComment(CommentAction::Delete)),
+                K::Char('x') => Some(I::ArmCard(CardAction::Delete)),
                 // Цифра открывает комментарий под этим номером на правку. Цифры свободны: статус
                 // выбирается ими только на своём экране (`Mode::Status`), и здесь они ничего не
                 // значили.
                 K::Char(d @ '1'..='5') => Some(I::EditComment(d as usize - '1' as usize)),
+                // `l` — добавить зависимость: узел, который открыт, начинает ждать выбранный.
+                // `L` — снять: цифра назовёт, какую из перечисленных в разделе «ждёт».
+                K::Char('l') => Some(I::LinkBlocker),
+                K::Char('L') => Some(I::ArmCard(CardAction::Unlink)),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -471,7 +496,9 @@ pub struct State {
     /// Что подтверждают, пока экран `Confirm`.
     pub pending: Option<Intent>,
     /// Взведённое действие для цифры в карточке; `Edit` по умолчанию и после каждой цифры.
-    pub comment_action: CommentAction,
+    pub card_action: CardAction,
+    /// Зачем открыт поиск; `Open` по умолчанию.
+    pub search_purpose: SearchPurpose,
     /// Допустимые переходы из текущего статуса — их нумерует экран выбора.
     ///
     /// Заполняется вызывающим перед открытием выбора: матрица и вид узла живут в библиотеке, и
@@ -589,8 +616,11 @@ impl State {
             | I::Editor(_)
             | I::EditorDiscard
             | I::EditComment(_)
-            | I::ArmComment(_)
-            | I::DeleteComment(_) => O::Act(intent),
+            | I::ArmCard(_)
+            | I::DeleteComment(_)
+            | I::UnlinkBlocker(_)
+            | I::LinkBlocker
+            | I::SearchPurpose(_) => O::Act(intent),
             I::MoveDown => self.step(1),
             I::MoveUp => self.step(-1),
             I::ColumnRight => self.shift_column(1),
@@ -606,7 +636,10 @@ impl State {
                 Mode::Board => O::Ignored,
                 Mode::Search => {
                     self.input.clear();
-                    self.mode = Mode::Board;
+                    // Поиск мог быть открыт из карточки (назначить зависимость) — тогда возврат
+                    // идёт туда, откуда пришли, а не на доску. Доска остаётся исходом по умолчанию.
+                    self.search_purpose = SearchPurpose::Open;
+                    self.mode = self.back_to.take().unwrap_or(Mode::Board);
                     O::Redraw
                 }
                 _ => {
@@ -1052,7 +1085,7 @@ mod tests {
     fn x_arms_the_delete_while_a_digit_stays_a_digit() {
         assert_eq!(
             intent(Mode::Node, K::Char('x')),
-            Some(I::ArmComment(CommentAction::Delete)),
+            Some(I::ArmCard(CardAction::Delete)),
             "x не взводит удаление"
         );
         assert_eq!(
@@ -1062,6 +1095,22 @@ mod tests {
         );
         // На доске `x` свободен: удаление комментария там не к чему отнести.
         assert_eq!(intent(Mode::Board, K::Char('x')), None);
+    }
+
+    /// `l` и `L` принадлежат карточке и не спорят с доской.
+    ///
+    /// На доске `l` свободен: там нет узла, к которому привязывать зависимость, и молчаливое
+    /// действие по этой клавише было бы худшим — человек ждёт список, а получает связь.
+    #[test]
+    fn l_links_and_shift_l_arms_the_unlink_in_the_card_only() {
+        assert_eq!(intent(Mode::Node, K::Char('l')), Some(I::LinkBlocker));
+        assert_eq!(
+            intent(Mode::Node, K::Char('L')),
+            Some(I::ArmCard(CardAction::Unlink)),
+            "L не взводит снятие зависимости"
+        );
+        assert_eq!(intent(Mode::Board, K::Char('l')), None);
+        assert_eq!(intent(Mode::Board, K::Char('L')), None);
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

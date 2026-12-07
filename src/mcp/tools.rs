@@ -925,7 +925,7 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                 &ctx.conn,
                 &project,
                 req_str(args, "ref")?,
-                arg_i64(args, "depth").unwrap_or(3),
+                arg_i64(args, "depth").unwrap_or(edge::GRAPH_DEPTH),
             )?;
             if arg_bool(args, "mermaid") {
                 return Ok(text(

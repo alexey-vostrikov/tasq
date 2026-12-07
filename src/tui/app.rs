@@ -122,6 +122,13 @@ pub struct App {
     /// Боковая панель: цепочка контекста, заметки и комментарии выбранного узла.
     pub context: Vec<String>,
     pub comments: Vec<Comment>,
+    /// Зависимости открытого узла: на кого он ждёт (прямо, с номерами для снятия) и кого держит.
+    ///
+    /// Из `edge::graph`, а не своим SQL: граф — это транзитивный обход с ограничением глубины,
+    /// и второй его экземпляр в экране разошёлся бы с библиотекой на первом же изменении правил.
+    pub blockers: Vec<(String, String)>,
+    pub blocks: Vec<String>,
+    pub transitive: Vec<String>,
     /// Даты и рабочее дерево выбранного узла: доска их не отдаёт (см. `CardMeta`).
     pub meta: CardMeta,
     /// Многострочный редактор: открыт поверх формы, текст едет в поле с названием ниже.
@@ -138,6 +145,12 @@ pub struct App {
     /// Отдельно от названия поля, потому что правка комментария идёт не в поле, а в базу, и её
     /// запись — `comment::edit`, а не значение формы.
     pub editor_comment: Option<i64>,
+    /// Узел, для которого открыт поиск блокера. `None` — поиск обычный.
+    ///
+    /// Хранится отдельно от `shown`: пока идёт поиск, карточка под ним не перечитывается, и
+    /// `shown` может смениться от чужой записи — привязать зависимость тогда пришлось бы не к тому
+    /// узлу, который человек видел, когда нажимал `l`.
+    pub link_from: Option<String>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -224,6 +237,10 @@ impl App {
             editor_field: None,
             editor_original: String::new(),
             editor_comment: None,
+            blockers: Vec::new(),
+            blocks: Vec::new(),
+            transitive: Vec::new(),
+            link_from: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -432,6 +449,9 @@ impl App {
         self.context.clear();
         self.comments.clear();
         self.detail.clear();
+        self.blockers.clear();
+        self.blocks.clear();
+        self.transitive.clear();
         let reference = self.selected().map(|row| row.dot_id.clone());
         // Другой узел — текст начинается сверху. Проверка по «показанному» узлу, а не по факту
         // перечитывания: доска перечитывается на каждом тике (раз в четверть секунды), и сброс по
@@ -462,6 +482,35 @@ impl App {
             for entry in chain {
                 self.context
                     .push(format!("{} {}", entry.dot_id, entry.title));
+            }
+        }
+        // Зависимости. Прямые блокеры нумеруются — по ним снимается ребро; транзитивные идут
+        // отдельным списком без номеров: снять ребро через два узла нельзя, там нет одного ребра.
+        if let Ok(graph) = crate::edge::graph(conn, project, &reference, crate::edge::GRAPH_DEPTH) {
+            for neighbour in &graph.blocked_by {
+                self.blockers.push((
+                    neighbour.dot_id.clone(),
+                    format!("{} {}", neighbour.dot_id, neighbour.title),
+                ));
+            }
+            for neighbour in &graph.blocks {
+                self.blocks
+                    .push(format!("{} {}", neighbour.dot_id, neighbour.title));
+            }
+            for neighbour in &graph.transitive_blockers {
+                // Прямые уже названы выше: повторять их в «через» значило бы показать один узел
+                // дважды и предложить снять несуществующее прямое ребро.
+                if graph
+                    .blocked_by
+                    .iter()
+                    .any(|direct| direct.dot_id == neighbour.dot_id)
+                {
+                    continue;
+                }
+                self.transitive.push(format!(
+                    "{} {} (через {})",
+                    neighbour.dot_id, neighbour.title, neighbour.distance
+                ));
             }
         }
         // Удалённые читаются вместе с живыми: их всего пять в окне показа, и удалённый почти
@@ -561,7 +610,7 @@ impl App {
         let (id, number) = (comment.id, index + 1);
         match crate::comment::delete(conn, project, id, "-", None) {
             Ok(_) => {
-                self.state.comment_action = model::CommentAction::Edit;
+                self.state.card_action = model::CardAction::Edit;
                 self.say(format!(
                     "комментарий {number} удалён — цифра {number} вернёт его"
                 ));
@@ -585,10 +634,82 @@ impl App {
         let (id, number) = (comment.id, index + 1);
         match crate::comment::restore(conn, project, id, "-") {
             Ok(_) => {
-                self.state.comment_action = model::CommentAction::Edit;
+                self.state.card_action = model::CardAction::Edit;
                 self.say(format!("комментарий {number} восстановлен"));
                 let _ = self.reload_card(conn, project);
             }
+            Err(err) => self.fail(describe(&err)),
+        }
+    }
+
+    /// Сколько строк нумерует карточка прямо сейчас — по взведённому действию.
+    ///
+    /// У комментариев и у зависимостей свои списки, и цифра называет строку того, который в работе.
+    fn numbers_here(&self) -> usize {
+        match self.state.card_action {
+            model::CardAction::Unlink => self.blockers.len(),
+            _ => self.comments.len(),
+        }
+    }
+
+    /// Снимает зависимость под номером: узел перестаёт ждать названный.
+    fn unlink_blocker(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+        index: usize,
+    ) {
+        let Some((blocker, _)) = self.blockers.get(index).cloned() else {
+            self.fail(format!("зависимости №{} в карточке нет", index + 1));
+            return;
+        };
+        let Some(from) = self.shown.clone() else {
+            self.fail("карточка не открыта");
+            return;
+        };
+        match crate::edge::unlink(
+            conn,
+            project,
+            &from,
+            &blocker,
+            crate::edge::Kind::Blocks,
+            "-",
+        ) {
+            Ok(true) => {
+                self.state.card_action = model::CardAction::Edit;
+                self.say(format!("{from} больше не ждёт {blocker}"));
+                let _ = self.reload_card(conn, project);
+            }
+            // `false` — ребра не было. Говорим прямо: молчаливое «готово» на несделанное
+            // читается как «снял», и человек ищет, почему узел всё ещё заблокирован.
+            Ok(false) => {
+                self.state.card_action = model::CardAction::Edit;
+                self.say(format!("{from} и так не ждал {blocker}"));
+                let _ = self.reload_card(conn, project);
+            }
+            Err(err) => self.fail(describe(&err)),
+        }
+    }
+
+    /// Создаёт зависимость `from` ждёт `to` — из поиска, открытого клавишей `l`.
+    fn link_blocker(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+        to: &str,
+    ) {
+        let Some(from) = self.link_from.clone() else {
+            self.fail("не назван узел, которому ставится зависимость");
+            return;
+        };
+        match crate::edge::link(conn, project, &from, to, crate::edge::Kind::Blocks, "-") {
+            Ok(_) => {
+                self.say(format!("{from} теперь ждёт {to}"));
+                let _ = self.reload_card(conn, project);
+            }
+            // Цикл и ребро внутри одной ветки отказывает сама библиотека — тем же кодом, что CLI.
+            // Второй проверки в экране нет намеренно: разошедшиеся правила допустили бы то, что
+            // запрещает база.
             Err(err) => self.fail(describe(&err)),
         }
     }
@@ -1764,13 +1885,19 @@ impl App {
         intent: Intent,
     ) -> Outcome {
         self.clear_message();
+        // Отмена снимает назначение поиска: иначе следующий `/` ставил бы зависимости вместо того,
+        // чтобы искать, — а `Esc` человек нажимает именно чтобы «отменить всё».
+        if matches!(intent, Intent::Cancel | Intent::Back) {
+            self.link_from = None;
+            self.state.search_purpose = model::SearchPurpose::Open;
+        }
         // Взвод «x» снимается любым намерением, кроме цифры: клавиша, нажатая минуту назад, не
         // должна срабатывать при следующей правке.
         if !matches!(
             intent,
-            Intent::ArmComment(_) | Intent::EditComment(_) | Intent::DeleteComment(_)
+            Intent::ArmCard(_) | Intent::EditComment(_) | Intent::DeleteComment(_)
         ) {
-            self.state.comment_action = model::CommentAction::Edit;
+            self.state.card_action = model::CardAction::Edit;
         }
         // Переключение проекта — не действие над узлом: ссылки под курсором тут нет и быть не
         // должно, поэтому оно обрабатывается до выбора строки.
@@ -1814,8 +1941,16 @@ impl App {
                 // Номер удалённого комментария возвращает текст: правки в удалённом нет, а номер
                 // остаётся ровно ради возврата — иначе восстановить можно только из CLI.
                 let deleted = self.comments.get(index).map(|c| c.deleted);
-                match (self.state.comment_action, deleted) {
-                    (model::CommentAction::Delete, _) => {
+                match (self.state.card_action, deleted) {
+                    // Номер при взведённом снятии относится к разделу «ждёт», а не к комментариям:
+                    // один и тот же знак называет строку того списка, который сейчас в работе.
+                    (model::CardAction::Unlink, _) => {
+                        self.state.back_to = Some(model::Mode::Node);
+                        self.state.pending = Some(Intent::UnlinkBlocker(index));
+                        self.state.mode = model::Mode::Confirm;
+                        return Outcome::Redraw;
+                    }
+                    (model::CardAction::Delete, _) => {
                         self.state.back_to = Some(model::Mode::Node);
                         self.state.pending = Some(Intent::DeleteComment(index));
                         self.state.mode = model::Mode::Confirm;
@@ -1831,14 +1966,45 @@ impl App {
                     }
                 }
             }
-            Intent::ArmComment(action) => {
-                self.state.comment_action = action;
-                let last = self.comments.len().min(5);
-                self.say(format!("какой комментарий удалить? 1-{last}, Esc — отмена"));
+            Intent::ArmCard(action) => {
+                self.state.card_action = action;
+                // Подсказка называет, ЧТО и СКОЛЬКО: «какой удалить» без диапазона заставляет
+                // человека угадывать, а у зависимостей диапазон свой.
+                let last = self.numbers_here().min(5);
+                let what = match action {
+                    model::CardAction::Unlink => "какую зависимость снять",
+                    _ => "какой комментарий удалить",
+                };
+                self.say(format!("{what}? 1-{last}, Esc — отмена"));
                 return Outcome::Redraw;
             }
             Intent::DeleteComment(index) => {
                 self.delete_comment(conn, project, index);
+                return Outcome::Redraw;
+            }
+            Intent::UnlinkBlocker(index) => {
+                self.unlink_blocker(conn, project, index);
+                return Outcome::Redraw;
+            }
+            Intent::LinkBlocker => {
+                // В карточке нет курсора, которым выбирают другой узел: текст листается, а не
+                // выбирается. Поэтому зависимость назначается поиском — тем же экраном, которым
+                // человек уже ищет узлы, а не вторым списком на всю базу.
+                let Some(reference) = self.shown.clone() else {
+                    self.fail("карточка не открыта: не к кому привязать зависимость");
+                    return Outcome::Redraw;
+                };
+                self.link_from = Some(reference);
+                self.state.search_purpose = model::SearchPurpose::Blocker;
+                self.state.input.clear();
+                self.state.results.clear();
+                self.state.result = 0;
+                self.state.back_to = Some(model::Mode::Node);
+                self.state.mode = model::Mode::Search;
+                return Outcome::Redraw;
+            }
+            Intent::SearchPurpose(purpose) => {
+                self.state.search_purpose = purpose;
                 return Outcome::Redraw;
             }
             Intent::EditorDiscard => {
@@ -1899,7 +2065,23 @@ impl App {
                 return Outcome::Redraw;
             }
             Intent::SearchOpen => {
-                self.open_result(&*conn, project);
+                match self.state.search_purpose {
+                    model::SearchPurpose::Blocker => {
+                        let chosen = self.state.results.get(self.state.result).cloned();
+                        // Назначение снимается в любом исходе: поиск был одноразовый, и
+                        // следующий `/` обязан искать, а не ставить зависимости.
+                        self.state.search_purpose = model::SearchPurpose::Open;
+                        self.state.mode = model::Mode::Node;
+                        self.state.input.clear();
+                        self.state.results.clear();
+                        match chosen {
+                            Some((dot_id, _)) => self.link_blocker(conn, project, &dot_id),
+                            None => self.fail("в результатах ничего не выбрано"),
+                        }
+                        self.link_from = None;
+                    }
+                    model::SearchPurpose::Open => self.open_result(&*conn, project),
+                }
                 return Outcome::Redraw;
             }
             Intent::ResultDown => {
@@ -4452,7 +4634,7 @@ mod tests {
         app.perform(
             &mut conn,
             &project,
-            Intent::ArmComment(model::CommentAction::Delete),
+            Intent::ArmCard(model::CardAction::Delete),
         );
         assert!(
             !app.comments[0].deleted,
@@ -4536,12 +4718,12 @@ mod tests {
         app.perform(
             &mut conn,
             &project,
-            Intent::ArmComment(model::CommentAction::Delete),
+            Intent::ArmCard(model::CardAction::Delete),
         );
         app.perform(&mut conn, &project, Intent::ScrollDown);
         assert_eq!(
-            app.state.comment_action,
-            model::CommentAction::Edit,
+            app.state.card_action,
+            model::CardAction::Edit,
             "взвод пережил постороннюю клавишу"
         );
 
@@ -4878,6 +5060,180 @@ mod tests {
         let project = crate::project::first_project(&conn).expect("project");
         create(&mut conn, &project, "исходный узел");
         (conn, project)
+    }
+
+    /// Карточка называет зависимости: «ждёт», «ждёт через» и «разблокирует».
+    ///
+    /// Проверяется по данным карточки, а не по кадру: разделы собираются из `edge::graph`, и
+    /// ошибка тут — «показали не то ребро», её видно по составу, а не по вёрстке. Отдельно
+    /// проверяется, что транзитивный блокер не повторяет прямой: иначе один узел стоял бы в двух
+    /// разделах, и человек снимал бы несуществующее прямое ребро.
+    #[test]
+    fn the_card_shows_what_it_waits_for_and_what_it_unblocks() {
+        let (mut conn, project) = simple("edges-card");
+        create(&mut conn, &project, "средний узел");
+        create(&mut conn, &project, "дальний узел");
+        // Цепочка: 1 (исходный) ждёт 2, 2 ждёт 3. Значит у 1 прямой блокер 2 и транзитивный 3.
+        crate::edge::link(
+            &mut conn,
+            &project,
+            "EDT-1",
+            "EDT-2",
+            crate::edge::Kind::Blocks,
+            "t",
+        )
+        .expect("ребро 1→2");
+        crate::edge::link(
+            &mut conn,
+            &project,
+            "EDT-2",
+            "EDT-3",
+            crate::edge::Kind::Blocks,
+            "t",
+        )
+        .expect("ребро 2→3");
+
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-edges-card");
+        app.state.mode = Mode::Node;
+        // Курсор ставится явно: доска сортирует по статусу и названию, и «первый узел» — не
+        // обязательно исходный. Без этого тест проверял бы случайную строку.
+        assert!(app.select_by_id("EDT-1"), "EDT-1 нет на доске");
+        app.reload_card(&conn, &project).expect("карточка");
+
+        assert_eq!(
+            app.blockers.len(),
+            1,
+            "прямых блокеров один: {:?}",
+            app.blockers
+        );
+        assert_eq!(app.blockers[0].0, "EDT-2", "{:?}", app.blockers);
+        assert!(
+            app.blockers[0].1.contains("средний узел"),
+            "у блокера нет названия: {:?}",
+            app.blockers
+        );
+        assert_eq!(app.transitive.len(), 1, "{:?}", app.transitive);
+        assert!(
+            app.transitive[0].contains("EDT-3") && !app.transitive[0].contains("EDT-2"),
+            "транзитивный раздел повторяет прямой: {:?}",
+            app.transitive
+        );
+        assert!(
+            app.blocks.is_empty(),
+            "узел 1 никого не держит: {:?}",
+            app.blocks
+        );
+
+        // Обратная сторона той же цепочки: у 2 есть кого держать.
+        if app.select_by_id("EDT-2") {
+            app.reload_card(&conn, &project).expect("карточка 2");
+            assert_eq!(app.blocks.len(), 1, "{:?}", app.blocks);
+            assert!(app.blocks[0].contains("EDT-1"), "{:?}", app.blocks);
+            assert_eq!(app.blockers.len(), 1, "{:?}", app.blockers);
+        }
+    }
+
+    /// Зависимость ставится с экрана поиском, а снимается цифрой после `L`.
+    ///
+    /// Цикл проверяется тем же вызовом, что и в CLI: экран не имеет своей проверки намеренно,
+    /// и тест держит именно это — отказ приходит из библиотеки, а рёбер в базе не остаётся.
+    #[test]
+    fn a_dependency_is_linked_from_the_search_and_unlinked_by_its_number() {
+        let (mut conn, project) = simple("edges-link");
+        create(&mut conn, &project, "второй узел");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-edges-link");
+        app.state.mode = Mode::Node;
+        assert!(app.select_by_id("EDT-1"), "EDT-1 нет на доске");
+        app.reload_card(&conn, &project).expect("карточка");
+
+        // `l` открывает поиск с назначением «зависимость», а не обычный.
+        app.perform(&mut conn, &project, Intent::LinkBlocker);
+        assert_eq!(app.state.mode, Mode::Search, "поиск не открылся");
+        assert_eq!(
+            app.state.search_purpose,
+            model::SearchPurpose::Blocker,
+            "поиск открылся без назначения"
+        );
+        assert_eq!(app.link_from.as_deref(), Some("EDT-1"));
+
+        // Ищем второй узел и подтверждаем выбор. Ввод идёт в модель, а прогон поиска — экраном:
+        // так же, как это делает главный цикл с клавиатуры.
+        for c in "второй".chars() {
+            app.state.apply(Intent::Type(c));
+            app.perform(&mut conn, &project, Intent::SearchRun);
+        }
+        assert!(!app.state.results.is_empty(), "поиск ничего не нашёл");
+        app.perform(&mut conn, &project, Intent::SearchOpen);
+        assert_eq!(
+            app.state.search_purpose,
+            model::SearchPurpose::Open,
+            "назначение пережило выбор"
+        );
+        assert_eq!(
+            app.blockers.len(),
+            1,
+            "карточка не увидела новую зависимость: {:?} {:?}",
+            app.blockers,
+            app.message
+        );
+
+        // Обратное ребро — цикл. Проверяется со стороны ВТОРОГО узла: он теперь пытается ждать
+        // первый, и цепочка замыкается. Тот же узел, что и «from», отвергается другой ошибкой
+        // (`SELF_EDGE`), и подменять ею проверку цикла значило бы не проверить цикл вовсе.
+        assert!(app.select_by_id("EDT-2"), "EDT-2 нет на доске");
+        app.reload_card(&conn, &project).expect("карточка 2");
+        app.perform(&mut conn, &project, Intent::LinkBlocker);
+        assert_eq!(app.link_from.as_deref(), Some("EDT-2"));
+        for c in "исходный".chars() {
+            app.state.apply(Intent::Type(c));
+            app.perform(&mut conn, &project, Intent::SearchRun);
+        }
+        app.perform(&mut conn, &project, Intent::SearchOpen);
+        let message = app.message.clone().unwrap_or_default();
+        assert!(
+            message.contains("цикл") || message.contains("CYCLE"),
+            "цикл не отвергнут: {:?}",
+            message
+        );
+        let edges: i64 = conn
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(edges, 1, "отказ цикла оставил ребро");
+
+        // `L` и цифра: сначала вопрос, потом снятие. Карточка возвращается на первый узел — он
+        // и держит ребро, которое снимается.
+        assert!(app.select_by_id("EDT-1"), "EDT-1 нет на доске");
+        app.reload_card(&conn, &project).expect("карточка 1");
+        app.perform(
+            &mut conn,
+            &project,
+            Intent::ArmCard(model::CardAction::Unlink),
+        );
+        assert!(
+            app.message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("зависимость"),
+            "подсказка не про зависимости: {:?}",
+            app.message
+        );
+        app.perform(&mut conn, &project, Intent::EditComment(0));
+        assert_eq!(app.state.mode, Mode::Confirm, "снятие без вопроса");
+        assert_eq!(app.pending(), Some(Intent::UnlinkBlocker(0)));
+        app.perform(&mut conn, &project, Intent::UnlinkBlocker(0));
+
+        let edges: i64 = conn
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(edges, 0, "зависимость не снята");
+        assert!(app.blockers.is_empty(), "раздел «ждёт» не опустел");
+        assert_eq!(
+            app.state.card_action,
+            model::CardAction::Edit,
+            "взвод пережил снятие"
+        );
     }
 
     fn with_description(tag: &str) -> (rusqlite::Connection, crate::project::Project) {

@@ -993,8 +993,9 @@ const HELP_LINES: &[(&str, &str)] = &[
 
 /// В карточке те же клавиши значат другое — об этом одна строка, а не второй список.
 const HELP_CARD_NOTE: &str = "в карточке: j/k и PgUp/PgDn листают текст, m — новый комментарий, 1-5 — правка \
-     показанного, x — удаление (потом цифра, затем y), цифра на удалённом возвращает его. Ctrl+E открывает \
-     многострочный редактор с предпросмотром: Ctrl+S — записать, Esc — отменить";
+     показанного, x — удаление (потом цифра, затем y), цифра на удалённом возвращает его. l — поставить \
+     зависимость (поиск узла), L — снять (потом цифра раздела «ждёт»). Ctrl+E открывает многострочный \
+     редактор с предпросмотром: Ctrl+S — записать, Esc — отменить";
 
 /// Прямоугольник справки: по центру экрана, не больше содержимого.
 ///
@@ -1054,6 +1055,9 @@ fn mode_text(app: &app::App) -> String {
             // не отвечает на то, что человек сейчас сделает.
             Some(model::Intent::DeleteComment(index)) => {
                 format!("удалить комментарий {}?  y / n", index + 1)
+            }
+            Some(model::Intent::UnlinkBlocker(index)) => {
+                format!("снять зависимость {}?  y / n", index + 1)
             }
             Some(intent) => format!("подтвердить {intent:?}?  y / n"),
             None => String::new(),
@@ -1609,13 +1613,22 @@ fn draw_search(
     let theme = app.theme;
     let [query, results] =
         Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
+    // Заголовок называет назначение: поиск, открытый клавишей `l`, ставит зависимость, и Enter в
+    // нём не «открывает узел». Один экран с двумя исходами обязан сказать, какой исход будет.
+    let (title, hint) = match app.state.search_purpose {
+        model::SearchPurpose::Blocker => (
+            " зависимость: кого ждёт ",
+            " результат (Enter — сделать зависимостью, Esc — назад) ",
+        ),
+        model::SearchPurpose::Open => (" поиск ", " результат (Enter — открыть, Esc — назад) "),
+    };
     frame.render_widget(
         Paragraph::new(Line::from(format!("/{}", app.state.input)).style(theme.text_style()))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(theme.focus_style())
-                    .title(" поиск "),
+                    .title(title),
             ),
         query,
     );
@@ -1637,7 +1650,7 @@ fn draw_search(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(theme.border_style())
-                .title(" результат (Enter — открыть, Esc — назад) "),
+                .title(hint),
             status,
             results.width,
             theme,
@@ -1809,6 +1822,40 @@ fn draw_card(
             block(entry, theme.text_style(), 2, &mut lines);
         }
     }
+    // Зависимости: «ждёт» с номерами (по номеру снимается) и «разблокирует» без них — снять
+    // можно только то, что узел ждёт сам; обратное ребро принадлежит другому узлу.
+    if !app.blockers.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("ждёт"));
+        for (index, (_, text)) in app.blockers.iter().enumerate() {
+            // Номер только пока взвод снятия: в обычном виде он значил бы «правка комментария»,
+            // и человек нажал бы цифру, ожидая зависимость.
+            let number = match app.state.card_action {
+                model::CardAction::Unlink => format!("{} ", index + 1),
+                _ => String::new(),
+            };
+            block(
+                &format!("{number}{text}"),
+                theme.text_style(),
+                2,
+                &mut lines,
+            );
+        }
+    }
+    if !app.transitive.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("ждёт через"));
+        for entry in &app.transitive {
+            block(entry, theme.dim_style(), 2, &mut lines);
+        }
+    }
+    if !app.blocks.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("разблокирует"));
+        for entry in &app.blocks {
+            block(entry, theme.text_style(), 2, &mut lines);
+        }
+    }
     let mut table_spans: Vec<markdown::TableSpan> = Vec::new();
     if !app.detail.trim().is_empty() {
         lines.push(Line::from(""));
@@ -1957,7 +2004,8 @@ fn comment_highlight(theme: crate::tui::theme::Theme) -> Style {
 /// панели или за край экрана. Многоточие ставится, только если что-то действительно отрезали —
 /// «обрывок без знака» читается как опечатка.
 fn card_hint(area: ratatui::layout::Rect, theme: crate::tui::theme::Theme) -> Line<'static> {
-    const HINT: &str = " m — комментарий, 1-5 — правка, x — удалить, e — узел, Esc — назад ";
+    const HINT: &str =
+        " m — комментарий, 1-5 — правка, x — удалить, l/L — зависимости, e — узел, Esc — назад ";
     let room = usize::from(area.width.saturating_sub(2)).max(1);
     let text: String = if text::cells(HINT) <= room {
         HINT.to_string()
@@ -4545,6 +4593,85 @@ mod tests {
         app.state.card_scroll = 6;
         let scrolled = frame_text(&app);
         assert_ne!(scrolled, top, "смещение не сдвинуло текст карточки");
+    }
+
+    /// Карточка показывает зависимости разделами, а номера в «ждёт» — только при взводе снятия.
+    ///
+    /// Номер в обычном виде значил бы «правка комментария»: человек нажал бы цифру, ожидая
+    /// зависимость, и открыл чужой текст. Поэтому проверяются оба состояния кадра.
+    #[test]
+    fn the_card_prints_its_dependencies_and_numbers_them_only_when_asked() {
+        let mut app = app::App::new(overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "узел".to_string(),
+                    priority: "medium".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                }],
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 1,
+            done: 0,
+            incomplete: 0,
+        });
+        app.state.mode = model::Mode::Node;
+        app.blockers = vec![("DEMO-2".to_string(), "DEMO-2 собрать образ".to_string())];
+        app.transitive = vec!["DEMO-3 дальний узел (через 2)".to_string()];
+        app.blocks = vec!["DEMO-4 ждёт меня".to_string()];
+
+        // Свой кадр, а не `render_once_sized`: карточка длиннее короткого буфера, и проверять
+        // разделы на кадре, где они не влезли, значило бы проверять обрезку, а не разделы.
+        let frame_text = |app: &app::App| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(100, 40)).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    draw(frame, app);
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer().clone();
+            (0..40u16)
+                .map(|y| {
+                    (0..100u16)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let plain = frame_text(&app);
+        assert!(plain.contains("ждёт "), "раздела «ждёт» нет:\n{plain}");
+        assert!(
+            plain.contains("собрать образ"),
+            "блокер не назван:\n{plain}"
+        );
+        assert!(
+            plain.contains("ждёт через"),
+            "раздела «через» нет:\n{plain}"
+        );
+        assert!(
+            plain.contains("разблокирует"),
+            "раздела «разблокирует» нет:\n{plain}"
+        );
+        assert!(
+            !plain.contains("1 DEMO-2"),
+            "номер стоит в обычном виде — цифра обманет:\n{plain}"
+        );
+
+        app.state.card_action = model::CardAction::Unlink;
+        let armed = frame_text(&app);
+        assert!(
+            armed.contains("1 DEMO-2"),
+            "после `L` номер не появился:\n{armed}"
+        );
     }
 
     /// Подсказок по клавишам на экране больше нет: их место — окно справки.

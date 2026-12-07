@@ -1414,7 +1414,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("dep add"),
-        tui: None,
+        tui: Some("карточка: l"),
     },
     Operation {
         tool: "tasq_next",
@@ -1693,7 +1693,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("dep rm"),
-        tui: None,
+        tui: Some("карточка: L"),
     },
     Operation {
         tool: "template_apply",
@@ -2034,7 +2034,8 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     ("tasq_export", "файловая операция; CLI по замыслу"),
     (
         "tasq_graph",
-        "mermaid-граф на восьмидесяти колонках не читается; список блокеров — план TASQDEV-33.4",
+        "mermaid-граф в TUI не рисуется по замыслу: списки блокеров карточка показывает разделами, \
+         сам граф остаётся в CLI",
     ),
     (
         "tasq_history",
@@ -2042,7 +2043,6 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     ),
     ("tasq_import", "файловая операция; CLI по замыслу"),
     ("tasq_init", "создание базы и проекта; CLI по замыслу"),
-    ("tasq_link", "рёбер с экрана не создаёт; план TASQDEV-33.4"),
     ("tasq_next", "экрана «что брать» нет; план TASQDEV-33.6"),
     ("tasq_reserve", "резервов с экрана нет; план TASQDEV-33.5"),
     (
@@ -2052,10 +2052,6 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     (
         "tasq_stats",
         "экран отдаёт свои счётчики флагом `--stats`, полный отчёт — в CLI",
-    ),
-    (
-        "tasq_unlink",
-        "рёбер с экрана не снимает; план TASQDEV-33.4",
     ),
     ("template_apply", "шаблонов с экрана нет; план TASQDEV-33.8"),
     (

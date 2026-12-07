@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 44. Доступно с экрана: 19 (43 %). Недоступно с причиной: 25.
+Операций в каталоге: 44. Доступно с экрана: 21 (48 %). Недоступно с причиной: 23.
 
 ## Операции
 
@@ -33,19 +33,19 @@
 | `tasq_context` | `ctx` | full, agent, read-only | карточка |
 | `tasq_dashboard` | `board` | full, core, agent, read-only | доска |
 | `tasq_export` | `export` | full, migration | нет: файловая операция; CLI по замыслу |
-| `tasq_graph` | `dep graph` | full, core, agent, read-only | нет: mermaid-граф на восьмидесяти колонках не читается; список блокеров — план TASQDEV-33.4 |
+| `tasq_graph` | `dep graph` | full, core, agent, read-only | нет: mermaid-граф в TUI не рисуется по замыслу: списки блокеров карточка показывает разделами, сам граф остаётся в CLI |
 | `tasq_history` | `history` | full, agent, read-only | нет: истории узла на экране нет; план TASQDEV-33.6 |
 | `tasq_holdings` | `holders` | full, core, agent, read-only | карточка |
 | `tasq_import` | `import` | full, migration | нет: файловая операция; CLI по замыслу |
 | `tasq_init` | `init` | full, agent, migration | нет: создание базы и проекта; CLI по замыслу |
-| `tasq_link` | `dep add` | full, core, agent | нет: рёбер с экрана не создаёт; план TASQDEV-33.4 |
+| `tasq_link` | `dep add` | full, core, agent | карточка: l |
 | `tasq_next` | `next` | full, core, agent, read-only | нет: экрана «что брать» нет; план TASQDEV-33.6 |
 | `tasq_release` | `release` | full, core, agent | доска: r |
 | `tasq_renew` | `renew` | full, core, agent | карточка: R |
 | `tasq_reserve` | `reserve` | full | нет: резервов с экрана нет; план TASQDEV-33.5 |
 | `tasq_risk` | `risk` | full, core, read-only | нет: риска на экране нет; план TASQDEV-33.6 и TASQDEV-35.4 |
 | `tasq_search` | `find` | full, agent, read-only | доска: / |
-| `tasq_unlink` | `dep rm` | full, agent | нет: рёбер с экрана не снимает; план TASQDEV-33.4 |
+| `tasq_unlink` | `dep rm` | full, agent | карточка: L |
 | `template_apply` | `template apply` | full | нет: шаблонов с экрана нет; план TASQDEV-33.8 |
 | `template_delete` | `template rm` | full | нет: шаблонов с экрана нет; план TASQDEV-33.8 |
 | `template_list` | `template ls` | full | нет: шаблонов с экрана нет; план TASQDEV-33.8 |
