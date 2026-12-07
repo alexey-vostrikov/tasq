@@ -249,6 +249,10 @@ fn an_outdated_database_refuses_to_open_and_migrates_on_command() {
              DROP TRIGGER comments_fts_au;
              DROP TABLE comments_fts;
              ALTER TABLE nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+             -- Столбец v1–v16, который миграция 0017 переименовывает. Откат версии без
+             -- возврата столбца оставлял бы схему новее, чем заявленная версия, и 0017 падала
+             -- бы на «no such column»: переименовывать уже нечего.
+             ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
              UPDATE meta SET value = '10' WHERE key = 'schema_version';",
         )
         .expect("откат к v10");

@@ -125,8 +125,6 @@ fn optional_arguments_change_behaviour() {
             "node_move",
             json!({ "ref": "TASQ-1.2", "renumber": true }),
         ),
-        // 8: перестановка соседей
-        call(8, "node_reorder", json!({ "refs": ["TASQ-1.1"] })),
     ];
 
     let responses = session(&dir, &requests);
@@ -149,9 +147,6 @@ fn optional_arguments_change_behaviour() {
 
     let unlinked = check(&responses[6], "tasq_unlink");
     assert_eq!(unlinked["removed"], Value::from(true), "{unlinked}");
-
-    let reordered = check(&responses[8], "node_reorder");
-    assert_eq!(reordered["reordered"], Value::from(1), "{reordered}");
 }
 
 #[test]

@@ -205,13 +205,12 @@ pub const ALL_TOOLS: &[&str] = &[
     "project_update",
     "project_delete",
     "project_select",
-    // Узлы (9)
+    // Узлы (8)
     "node_create",
     "node_get",
     "node_update",
     "node_list",
     "node_move",
-    "node_reorder",
     "node_archive",
     "node_delete",
     "node_restore",

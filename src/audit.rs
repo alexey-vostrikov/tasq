@@ -304,7 +304,7 @@ mod field_checks {
         "priority",
         "weight",
         "content_hash",
-        "sort_order",
+        "import_seq",
         "archived_at",
         "deleted_at",
         "created_at",

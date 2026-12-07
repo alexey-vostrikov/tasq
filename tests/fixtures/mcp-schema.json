@@ -478,36 +478,6 @@
     },
     "name": "node_move"
   },
-  "node_reorder": {
-    "annotations": {
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": false,
-      "title": "node_reorder"
-    },
-    "description": "Set the order of siblings",
-    "inputSchema": {
-      "properties": {
-        "project": {
-          "description": "Project key; default: session",
-          "type": "string"
-        },
-        "refs": {
-          "description": "Siblings in the wanted order",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "refs"
-      ],
-      "type": "object"
-    },
-    "name": "node_reorder"
-  },
   "node_restore": {
     "annotations": {
       "destructiveHint": false,

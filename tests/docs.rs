@@ -338,14 +338,18 @@ fn readme_numbers_are_checked_against_the_binary() {
     );
 
     // Одно число испорчено — гейт обязан назвать файл и строку, а не промолчать.
-    let stale = honest.replace(&format!("{tools} инструмента"), "43 инструмента");
+    // Подмена считается от факта, а не берётся константой: константа 43 совпала с настоящим
+    // числом инструментов после удаления `node_reorder`, подмена стала тождественной, и тест
+    // упал на «ноль расхождений» — то есть проверял уже не то, что нужно.
+    let wrong = format!("{} инструмента", tools + 1);
+    let stale = honest.replace(&format!("{tools} инструмента"), &wrong);
     fs::write(&path, &stale).expect("write");
     let drift = docs::check_facts(std::slice::from_ref(&path), tools, &profiles, &sizes);
     assert_eq!(drift.len(), 1, "{drift:?}");
     // Файл и строка в сообщении: без строки непонятно, какую из нескольких цифр чинить.
     // Номер не фиксируется — образец растёт, и жёсткий `:1` ломался бы на каждой новой строке.
     assert!(drift[0].contains("README.md:"), "{drift:?}");
-    assert!(drift[0].contains("43"), "{drift:?}");
+    assert!(drift[0].contains(&(tools + 1).to_string()), "{drift:?}");
     assert!(drift[0].contains(&tools.to_string()), "{drift:?}");
 
     // Строка исчезла совсем — это тоже расхождение: молча пропущенный шаблон прячет ошибку.

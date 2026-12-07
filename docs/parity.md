@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из `src/surface.rs`: тот же источник, из которого строится схема `tools/list` и бюджет токенов. Сторож `surface_checks` краснит операцию без места на экране и без причины, а названную клавишу сверяет с моделью.
 
-Операций в каталоге: 44. Доступно с экрана: 27 (61 %). Недоступно с причиной: 17.
+Операций в каталоге: 43. Доступно с экрана: 27 (63 %). Недоступно с причиной: 16.
 
 ## Операции
 
@@ -19,7 +19,6 @@
 | `node_get` | `show` | full, core, agent, read-only, migration | доска: Enter |
 | `node_list` | `ls` | full, core, agent, read-only | доска |
 | `node_move` | `mv` | full, core | карточка: p |
-| `node_reorder` | — | full | нет: столбец sort_order никто не читает при показе, поэтому J/K двигали бы число, которого не видно; план TASQDEV-33.15 |
 | `node_restore` | `restore` | full | карточка: r |
 | `node_update` | `set` | full, core, agent | доска: s, e |
 | `project_create` | `create project` | full, migration | нет: разовая операция с выводом, который надо читать; CLI по замыслу (docs/tui.md, «Чего в первой версии нет») |
@@ -46,7 +45,7 @@
 | `tasq_risk` | `risk` | full, core, read-only | нет: риска на экране нет; план TASQDEV-33.6 и TASQDEV-35.4 |
 | `tasq_search` | `find` | full, agent, read-only | доска: / |
 | `tasq_unlink` | `dep rm` | full, agent | карточка: L |
-| `template_apply` | `template apply` | full | шаблоны: Enter под узлом курсора |
+| `template_apply` | `template apply` | full | шаблоны: Enter |
 | `template_delete` | `template rm` | full | нет: по замыслу CLI: удаление шаблона — правка каталога процесса, а не работа с задачами; на экране шаблон выбирают и разворачивают, но не заводят и не удаляют |
 | `template_list` | `template ls` | full | шаблоны |
 | `template_save` | `template save` | full | нет: по замыслу CLI: шаблон приходит из каталога `templates/` или извне, а экран его только применяет |

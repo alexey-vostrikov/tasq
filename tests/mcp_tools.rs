@@ -220,7 +220,6 @@ fn node_lifecycle_tools() {
                 "node_move",
                 json!({"ref": "TASQ-1.2", "parent": "TASQ-1.1"}),
             ),
-            ("node_reorder", json!({"refs": ["TASQ-1.1", "TASQ-1"]})),
             ("node_archive", json!({"ref": "TASQ-1.1.2"})),
             ("node_archive", json!({"ref": "TASQ-1.1.2", "undo": true})),
             ("node_delete", json!({"ref": "TASQ-1.1.2"})),
@@ -254,19 +253,18 @@ fn node_lifecycle_tools() {
         json!("TASQ-1.1.2"),
         "перенос меняет dot-ID"
     );
-    assert_eq!(out[7]["reordered"], json!(2));
-    assert_eq!(out[8]["affected"], json!(1), "архив поддерева");
-    assert_eq!(out[9]["affected"], json!(1), "разархив");
-    assert_eq!(out[10]["deleted"], json!(true));
-    assert_eq!(out[11]["dot_id"], json!("TASQ-1.1.2"));
+    assert_eq!(out[7]["affected"], json!(1), "архив поддерева");
+    assert_eq!(out[8]["affected"], json!(1), "разархив");
+    assert_eq!(out[9]["deleted"], json!(true));
+    assert_eq!(out[10]["dot_id"], json!("TASQ-1.1.2"));
     // Цепочка контекста: от корня до узла.
-    let chain = out[12].as_array().expect("chain");
+    let chain = out[11].as_array().expect("chain");
     assert_eq!(chain.first().expect("root")["dot_id"], json!("TASQ-1"));
-    assert_eq!(out[13]["status"], json!("todo"), "переход в очередь");
+    assert_eq!(out[12]["status"], json!("todo"), "переход в очередь");
     assert!(
-        !out[14].as_array().map(Vec::is_empty).unwrap_or(true),
+        !out[13].as_array().map(Vec::is_empty).unwrap_or(true),
         "{:?}",
-        out[14]
+        out[13]
     );
 }
 

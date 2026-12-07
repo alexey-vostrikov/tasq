@@ -653,32 +653,6 @@ pub const OPERATIONS: &[Operation] = &[
         tui: Some("карточка: p"),
     },
     Operation {
-        tool: "node_reorder",
-        summary: "Set the order of siblings",
-        args: &[
-            Arg {
-                name: "project",
-                kind: Kind::Str,
-                required: false,
-                description: "Project key; default: session",
-                cli: CliName::Same,
-            },
-            Arg {
-                name: "refs",
-                kind: Kind::StrList,
-                required: true,
-                description: "Siblings in the wanted order",
-                cli: CliName::Same,
-            },
-        ],
-        cli_only: &[],
-        read_only: false,
-        destructive: false,
-        idempotent: true,
-        cli: None,
-        tui: None,
-    },
-    Operation {
         tool: "node_restore",
         summary: "Bring back a soft-deleted node",
         args: &[
@@ -2325,10 +2299,6 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
     (
         "node_batch_update",
         "пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3",
-    ),
-    (
-        "node_reorder",
-        "столбец sort_order никто не читает при показе, поэтому J/K двигали бы число, которого не видно; план TASQDEV-33.15",
     ),
     (
         "project_create",

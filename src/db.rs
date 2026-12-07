@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, Result};
 
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 16;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 17;
 pub const DB_DIR: &str = ".tasq";
 pub const DB_FILE: &str = "tasq.db";
 
@@ -72,6 +72,11 @@ fn migrations() -> Vec<(i64, String)> {
         16,
         include_str!("../migrations/0016_estimate_from_children.sql")
             .replace("__MAX_DEPTH__", &crate::node::MAX_DEPTH.to_string()),
+    ));
+    // v17: `sort_order` честно называется `import_seq` — он никогда не был порядком.
+    all.push((
+        17,
+        include_str!("../migrations/0017_import_seq.sql").to_string(),
     ));
     all
 }

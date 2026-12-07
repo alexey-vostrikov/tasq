@@ -2,13 +2,13 @@
 
 Файл сгенерирован командой `tasq docs` из каталога самого сервера: имя, описание и схема берутся из того же кода, что отвечает на `tools/list`.
 
-Всего инструментов: 44.
+Всего инструментов: 43.
 
 ## Профили
 
 | профиль | инструментов | бюджет, токенов | факт |
 | --- | --- | --- | --- |
-| `full` | 44 | 6000 | 5476 |
+| `full` | 43 | 6000 | 5374 |
 | `core` | 21 | 3000 | 2997 |
 | `agent` | 27 | 4000 | 3545 |
 | `read-only` | 16 | 2000 | 1792 |
@@ -29,7 +29,6 @@
 | `node_update` | full, core, agent | 293 | `ref` | Change node fields; only the given fields are touched |
 | `node_list` | full, core, agent, read-only | 273 | — | List nodes in tree order with light fields |
 | `node_move` | full, core | 151 | `ref` | Move a node under another parent; descendant dot-IDs change |
-| `node_reorder` | full | 103 | `refs` | Set the order of siblings |
 | `node_archive` | full, agent | 109 | `ref` | Archive or unarchive a subtree; nothing is deleted |
 | `node_delete` | full, core | 97 | `ref` | Soft-delete a todo node; history stays in the database |
 | `node_restore` | full | 92 | `ref` | Bring back a soft-deleted node |

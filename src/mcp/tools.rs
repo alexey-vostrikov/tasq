@@ -701,26 +701,6 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             )?;
             Ok(text(&moved))
         }
-        "node_reorder" => {
-            let project = ctx.project(args)?;
-            let refs: Vec<String> = args
-                .get("refs")
-                .and_then(Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if refs.is_empty() {
-                return Err(Error::InvalidValue {
-                    field: "refs".to_string(),
-                    value: "required".to_string(),
-                });
-            }
-            node::reorder(&mut ctx.conn, &project, &refs)?;
-            Ok(text(&json!({"reordered": refs.len()})))
-        }
         "node_archive" => {
             let project = ctx.project(args)?;
             let affected = node::archive(

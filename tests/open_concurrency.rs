@@ -42,6 +42,9 @@ fn roll_back_to_v10(path: &Path) {
          DROP TRIGGER comments_fts_au;
          DROP TABLE comments_fts;
          ALTER TABLE nodes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+         -- То же, что в tests/schema.rs: откат версии обязан вернуть и столбец v1–v16,
+         -- иначе 0017 переименовывает несуществующее.
+         ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
          UPDATE meta SET value = '10' WHERE key = 'schema_version';",
     )
     .expect("откат к v10");

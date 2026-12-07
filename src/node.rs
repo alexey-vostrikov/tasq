@@ -610,9 +610,9 @@ pub fn create(conn: &mut Connection, project: &Project, req: NewNode<'_>) -> Res
         "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                             status, priority, weight, estimated_hours, due_date, branch, worktree,
                             source_ref,
-                            metadata, sort_order, created_at, updated_at)
+                            metadata, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?11, ?18, ?18)",
+                 ?18, ?18)",
         params![
             project.id,
             parent_id,
@@ -2456,40 +2456,6 @@ fn normalise_status_for(status: &str, kind: Kind) -> String {
         Some(Status::Planned) => Status::Todo.as_str().to_string(),
         _ => status.to_string(),
     }
-}
-
-/// Задаёт порядок сиблингов.
-pub fn reorder(conn: &mut Connection, project: &Project, references: &[String]) -> Result<()> {
-    let tx = db::write_tx(conn)?;
-    let now = now_iso();
-    let mut ids = Vec::new();
-    for reference in references {
-        let node = resolve(&tx, project, reference)?;
-        ids.push(node.id);
-    }
-    for (index, id) in ids.iter().enumerate() {
-        tx.execute(
-            "UPDATE nodes SET sort_order = ?1, updated_at = ?2 WHERE id = ?3",
-            params![index as i64, now, id],
-        )?;
-    }
-    activity::log(
-        &tx,
-        &Entry {
-            project_id: project.id,
-            node_id: None,
-            entity_type: "node",
-            entity_id: ids.first().copied().unwrap_or_default(),
-            action: "reorder",
-            field_name: Some("sort_order"),
-            old_value: None,
-            new_value: None,
-            summary: Some("siblings reordered"),
-            actor: "-",
-        },
-    )?;
-    tx.commit()?;
-    Ok(())
 }
 
 /// Архив и распаковка поддерева: скрывает из выдач, ничего не удаляя.

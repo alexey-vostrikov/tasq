@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v16**.
+Версия схемы: **v17**.
 
 ## Таблицы
 
@@ -157,7 +157,7 @@ CREATE TABLE "nodes" (
   source_ref         TEXT,
   metadata           TEXT NOT NULL DEFAULT '{}',
   content_hash       TEXT,
-  sort_order         INTEGER NOT NULL DEFAULT 0,
+  import_seq         INTEGER NOT NULL DEFAULT 0,
   archived_at        TEXT,
   deleted_at         TEXT,
   created_at         TEXT NOT NULL,
@@ -433,7 +433,7 @@ CREATE INDEX idx_nodes_due            ON nodes(due_date) WHERE due_date IS NOT N
 ### `idx_nodes_parent`
 
 ```sql
-CREATE INDEX idx_nodes_parent         ON nodes(parent_id, sort_order)
+CREATE INDEX idx_nodes_parent         ON nodes(parent_id, import_seq)
 ```
 
 ### `idx_nodes_project_status`

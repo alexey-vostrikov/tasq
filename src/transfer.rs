@@ -278,7 +278,7 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
         let mut sql = String::from(
             "SELECT id, parent_id, depth, seq, path, kind, title, description, description_locked,
                     status, priority, assigned_to, weight, estimated_hours, due_date, branch,
-                    worktree, source_ref, metadata, sort_order, archived_at, deleted_at,
+                    worktree, source_ref, metadata, import_seq, archived_at, deleted_at,
                     created_at, updated_at
              FROM nodes WHERE project_id = ?1",
         );
@@ -319,7 +319,9 @@ pub fn export(conn: &Connection, project: &Project, include_deleted: bool) -> Re
                 "source_ref": row.get::<_, Option<String>>(17)?,
                 "tags": tags,
                 "metadata": metadata,
-                "sort_order": row.get::<_, i64>(19)?,
+                // `import_seq` — номер звена из документа обмена. Поле в дампе называется
+                // честно: это не порядок показа, а входной факт импорта (см. миграцию 0017).
+                "import_seq": row.get::<_, i64>(19)?,
                 "archived_at": row.get::<_, Option<String>>(20)?,
                 "deleted_at": row.get::<_, Option<String>>(21)?,
                 "created_at": row.get::<_, String>(22)?,
@@ -512,6 +514,16 @@ fn integer(value: &Value, key: &str) -> Option<i64> {
     value.get(key).and_then(Value::as_i64)
 }
 
+/// Номер звена из документа `saga`: там это поле зовётся `sort_order`.
+///
+/// Чужой формат мы читаем, а не задаём, поэтому имя не переименовываем: `saga-mcp` пишет
+/// `sort_order`, и менять его документ ради нашего словаря — не наше дело. В своей базе то же
+/// значение живёт в `nodes.import_seq` (миграция 0017); путать эти два имени — ошибка, поэтому
+/// чтение идёт отдельной функцией, а не голым `integer(value, "sort_order")` в четырёх местах.
+fn saga_seq(value: &Value) -> Option<i64> {
+    integer(value, "sort_order")
+}
+
 /// Метки из документа: массив, строка с JSON-массивом или что-то ещё.
 ///
 /// Три формы — не избыточность. Наш собственный дамп пишет колонку как есть, то есть строкой с
@@ -578,7 +590,11 @@ struct PlanNode {
     source_ref: Option<String>,
     tags: String,
     metadata: String,
-    sort_order: i64,
+    /// Номер звена из документа обмена; в документах до v17 ключ звался `sort_order`.
+    ///
+    /// Читается обоими именами: старые дампы и `saga-mcp` писали `sort_order`, и потерять их
+    /// нумерацию при импорте значило бы переставить узлы чужого дерева без всякой причины.
+    import_seq: i64,
     archived_at: Option<String>,
     created_at: String,
     updated_at: String,
@@ -647,7 +663,11 @@ fn plan_nodes(payload: &Value) -> Result<Vec<PlanNode>> {
             source_ref: text(raw, "source_ref"),
             tags: tags_field(raw, "tags"),
             metadata: metadata_field(raw, "metadata"),
-            sort_order: integer(raw, "sort_order").unwrap_or(0),
+            // Новое имя первым, старое — вторым: документы до v17 несут `sort_order`, и их
+            // нумерация должна читаться по-прежнему (см. миграцию 0017).
+            import_seq: integer(raw, "import_seq")
+                .or_else(|| integer(raw, "sort_order"))
+                .unwrap_or(0),
             archived_at: text(raw, "archived_at"),
             created_at: text(raw, "created_at").unwrap_or_else(|| now.clone()),
             updated_at: text(raw, "updated_at").unwrap_or(now),
@@ -858,7 +878,7 @@ pub fn import(
             "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                                 description_locked, status, priority, assigned_to, weight,
                                 estimated_hours, due_date, branch, worktree, source_ref, metadata,
-                                sort_order, archived_at, created_at, updated_at)
+                                import_seq, archived_at, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                      ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
@@ -885,7 +905,7 @@ pub fn import(
                     &serde_json::from_str::<Vec<String>>(&node.tags).unwrap_or_default(),
                     &serde_json::from_str(&node.metadata).unwrap_or_default(),
                 ),
-                node.sort_order,
+                node.import_seq,
                 node.archived_at,
                 node.created_at,
                 node.updated_at,
@@ -1203,7 +1223,7 @@ pub fn import_saga(
     let now = now_iso();
 
     for (epic_index, epic) in epics.iter().enumerate() {
-        let epic_seq = integer(epic, "sort_order").unwrap_or(epic_index as i64) + 1;
+        let epic_seq = saga_seq(epic).unwrap_or(epic_index as i64) + 1;
         let epic_path = epic_seq.to_string();
         let epic_saga_id = integer(epic, "_original_id");
         flat.push(Flat {
@@ -1235,7 +1255,7 @@ pub fn import_saga(
             .cloned()
             .unwrap_or_default();
         for (task_index, task) in tasks.iter().enumerate() {
-            let task_seq = integer(task, "sort_order").unwrap_or(task_index as i64) + 1;
+            let task_seq = saga_seq(task).unwrap_or(task_index as i64) + 1;
             let task_path = format!("{epic_path}.{task_seq}");
             if let Some(saga_id) = integer(task, "_original_id") {
                 task_path_by_saga.insert(saga_id, task_path.clone());
@@ -1269,7 +1289,7 @@ pub fn import_saga(
                 .cloned()
                 .unwrap_or_default();
             for (sub_index, subtask) in subtasks.iter().enumerate() {
-                let sub_seq = integer(subtask, "sort_order").unwrap_or(sub_index as i64) + 1;
+                let sub_seq = saga_seq(subtask).unwrap_or(sub_index as i64) + 1;
                 let sub_path = format!("{task_path}.{sub_seq}");
                 if let Some(saga_id) = integer(subtask, "_original_id") {
                     subtask_path_by_saga.insert(saga_id, sub_path.clone());
@@ -1392,7 +1412,7 @@ pub fn import_saga(
             "INSERT INTO nodes (project_id, parent_id, depth, seq, path, kind, title, description,
                                 description_locked, status, priority, assigned_to, weight,
                                 estimated_hours, due_date, branch, source_ref, metadata,
-                                sort_order, created_at, updated_at)
+                                import_seq, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1.0, ?13, ?14, ?15, ?16,
                      ?17, 0, ?18, ?19)",
             params![
@@ -1492,7 +1512,7 @@ pub fn import_saga(
                 let path = epics
                     .iter()
                     .find(|epic| integer(epic, "_original_id") == Some(id))
-                    .map(|epic| (integer(epic, "sort_order").unwrap_or(0) + 1).to_string());
+                    .map(|epic| (saga_seq(epic).unwrap_or(0) + 1).to_string());
                 path.and_then(|path| id_by_path.get(&path).copied())
             }
             _ => subtask_path_by_saga
