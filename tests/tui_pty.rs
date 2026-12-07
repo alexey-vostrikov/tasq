@@ -275,3 +275,74 @@ fn keys_still_act_after_a_resize() {
     let (status, _) = app.quit(Duration::from_secs(15));
     assert!(status.success(), "выход с кодом {status} после справки");
 }
+
+/// Карточка на живом экране называет время и место: даты, строку комментария и путь дерева.
+///
+/// Проверка именно на экране, а не по `App::meta`: строка собирается из трёх источников
+/// (`nodes.created_at`, `nodes.updated_at`, `MAX(comments.created_at)`), и любая из них может
+/// дожить до `App` целой, но не дойти до кадра — обрезкой по ширине, порядком строк или пустой
+/// строкой вместо неё. Путь печатается усечённым посередине, поэтому конец проверяется отдельно:
+/// он и есть то, что различает два worktree одного проекта.
+#[test]
+fn the_card_names_the_dates_the_comment_and_the_worktree() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("tasq-pty-card-{nanos}"));
+    let outcome = tasq::db::init(&dir, "CARD", "карточка").expect("init");
+    let mut conn = tasq::db::open(Path::new(&outcome.db_path)).expect("open");
+    let project = tasq::project::first_project(&conn).expect("project");
+    let created = tasq::node::create(
+        &mut conn,
+        &project,
+        tasq::node::NewNode {
+            parent: None,
+            title: "Узел с путём",
+            kind: None,
+            description: None,
+            priority: None,
+            due_date: None,
+            estimated_hours: None,
+            weight: None,
+            source_ref: None,
+            branch: None,
+            worktree: Some("/srv/worktrees/itt-2026-1234"),
+            tags: None,
+        },
+    )
+    .expect("node");
+    // Пауза: без неё комментарий получит ту же миллисекунду, что и создание, и строка «комментарий»
+    // не появится — она печатается только когда комментарий НОВЕЕ правки.
+    std::thread::sleep(Duration::from_millis(20));
+    tasq::comment::add(&mut conn, &project, &created.dot_id, "заметка", "agent").expect("comment");
+    drop(conn);
+
+    let db = PathBuf::from(outcome.db_path);
+    let mut app = screen(&db, 140, 40);
+    assert!(
+        app.wait_for("проекты", Duration::from_secs(15)),
+        "{}",
+        app.text()
+    );
+
+    app.press(b"\r");
+    assert!(
+        app.wait_for("создан", Duration::from_secs(10)),
+        "карточка не открылась:\\n{}",
+        common::pty::tail(&app.text(), 25)
+    );
+    let text = app.text();
+    assert!(text.contains("изменён"), "нет строки правки:\\n{text}");
+    assert!(
+        text.contains("комментарий 20"),
+        "свежий комментарий не назван отдельной строкой с датой:\\n{text}"
+    );
+    assert!(
+        text.contains("itt-2026-1234"),
+        "конец пути дерева потерян при усечении:\\n{text}"
+    );
+
+    let (status, _) = app.quit(Duration::from_secs(15));
+    assert!(status.success(), "выход с кодом {status} из карточки");
+}
