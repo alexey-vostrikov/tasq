@@ -1739,7 +1739,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: false,
         cli: Some("template apply"),
-        tui: None,
+        tui: Some("шаблоны: Enter"),
     },
     Operation {
         tool: "template_delete",
@@ -1782,7 +1782,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("template ls"),
-        tui: None,
+        tui: Some("шаблоны"),
     },
     Operation {
         tool: "template_save",
@@ -2291,6 +2291,24 @@ pub const TUI_ARGS: &[TuiArgs] = &[
             ),
         ],
     ),
+    (
+        "template_apply",
+        &["name", "parent", "values"],
+        &[(
+            "project",
+            "шаблон разворачивается в проект открытой доски: переключение проекта — команда \
+             панели проектов, а не свойство разворачивания",
+        )],
+    ),
+    (
+        "template_list",
+        &[],
+        &[(
+            "project",
+            "каталог показывает шаблоны проекта открытой доски и общие: обход всех проектов \
+             — отчётная команда, а не выбор шаблона",
+        )],
+    ),
 ];
 
 /// Флаги CLI, которые аргументами операции не являются.
@@ -2355,13 +2373,16 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
         "tasq_stats",
         "экран отдаёт свои счётчики флагом `--stats`, полный отчёт — в CLI",
     ),
-    ("template_apply", "шаблонов с экрана нет; план TASQDEV-33.8"),
     (
         "template_delete",
-        "шаблонов с экрана нет; план TASQDEV-33.8",
+        "по замыслу CLI: удаление шаблона — правка каталога процесса, а не работа с задачами; \
+         на экране шаблон выбирают и разворачивают, но не заводят и не удаляют",
     ),
-    ("template_list", "шаблонов с экрана нет; план TASQDEV-33.8"),
-    ("template_save", "шаблонов с экрана нет; план TASQDEV-33.8"),
+    (
+        "template_save",
+        "по замыслу CLI: шаблон приходит из каталога `templates/` или извне, \
+         а экран его только применяет",
+    ),
 ];
 
 pub const NOT_AN_ARGUMENT: &[&str] = &["json", "db", "project", "flush", "help", "version"];

@@ -216,6 +216,20 @@ pub struct App {
     pub log_by_node: bool,
     /// Сводка обзора: счётчики проекта и текущие находки.
     pub overview: Option<Overview>,
+    /// Каталог шаблонов проекта (`template ls`).
+    pub templates: Vec<crate::template::Template>,
+    /// Курсор каталога шаблонов.
+    pub template_row: usize,
+    /// Имя шаблона, который сейчас разворачивается: `Some` — форма заполняет ЕГО переменные.
+    ///
+    /// Отдельное поле, а не признак в режиме: форма у шаблона и форма создания выглядят
+    /// одинаково, но отправка делает разное, и решать это по «есть поля» значило бы угадывать.
+    pub template: Option<String>,
+    /// Родитель разворачивания — узел под курсором доски в момент выбора шаблона.
+    ///
+    /// Снимается ДО формы: в форме курсор уже принадлежит полям, и узел, под которым развернут
+    /// шаблон, иначе пришлось бы восстанавливать после закрытия формы.
+    pub template_parent: Option<String>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -317,6 +331,10 @@ impl App {
             log_row: 0,
             log_by_node: false,
             overview: None,
+            templates: Vec::new(),
+            template_row: 0,
+            template: None,
+            template_parent: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -811,23 +829,23 @@ impl App {
         let filter = &self.board_filter;
         self.state.fields = vec![
             model::Field {
-                label: "исполнитель",
+                label: "исполнитель".to_string(),
                 value: filter.assignee.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "метка",
+                label: "метка".to_string(),
                 value: filter.tag.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "статус",
+                label: "статус".to_string(),
                 value: filter.status.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "поддерево",
+                label: "поддерево".to_string(),
                 value: filter.parent.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "только просроченные",
+                label: "только просроченные".to_string(),
                 value: if filter.overdue {
                     "да".to_string()
                 } else {
@@ -1103,23 +1121,23 @@ impl App {
     pub fn open_create(&mut self) {
         self.state.fields = vec![
             model::Field {
-                label: "название",
+                label: "название".to_string(),
                 value: String::new(),
             },
             model::Field {
-                label: "описание",
+                label: "описание".to_string(),
                 value: String::new(),
             },
             model::Field {
-                label: "приоритет",
+                label: "приоритет".to_string(),
                 value: "medium".to_string(),
             },
             model::Field {
-                label: "срок",
+                label: "срок".to_string(),
                 value: String::new(),
             },
             model::Field {
-                label: "оценка, ч",
+                label: "оценка, ч".to_string(),
                 value: String::new(),
             },
         ];
@@ -1181,23 +1199,23 @@ impl App {
         let node = crate::node::resolve(conn, project, &reference)?;
         self.state.fields = vec![
             model::Field {
-                label: "название",
+                label: "название".to_string(),
                 value: node.title.clone(),
             },
             model::Field {
-                label: "описание",
+                label: "описание".to_string(),
                 value: node.description.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "приоритет",
+                label: "приоритет".to_string(),
                 value: node.priority.clone(),
             },
             model::Field {
-                label: "срок",
+                label: "срок".to_string(),
                 value: node.due_date.clone().unwrap_or_default(),
             },
             model::Field {
-                label: "оценка, ч",
+                label: "оценка, ч".to_string(),
                 // Число без хвоста «.0»: ноль — это ответ «не оценивали», и он должен читаться
                 // как ноль, а не как дробь.
                 value: node
@@ -1206,7 +1224,7 @@ impl App {
                     .unwrap_or_default(),
             },
             model::Field {
-                label: "worktree",
+                label: "worktree".to_string(),
                 value: node.worktree.clone().unwrap_or_default(),
             },
         ];
@@ -1223,7 +1241,7 @@ impl App {
             return;
         };
         self.state.fields = vec![model::Field {
-            label: "текст",
+            label: "текст".to_string(),
             value: String::new(),
         }];
         self.state.field = 0;
@@ -1444,7 +1462,10 @@ impl App {
                         // `MoveDown` двигает доску сама и до исполнения намерение не доходит.
                         if matches!(
                             self.state.mode,
-                            model::Mode::Holdings | model::Mode::Next | model::Mode::Log
+                            model::Mode::Holdings
+                                | model::Mode::Next
+                                | model::Mode::Log
+                                | model::Mode::Templates
                         ) && matches!(
                             intent,
                             Intent::MoveDown
@@ -1893,6 +1914,60 @@ impl App {
         self.state.apply(Intent::ProjectOpen)
     }
 
+    /// Разворачивает выбранный шаблон под снятым родителем и называет, что создалось.
+    ///
+    /// Значения переменных берутся из полей формы: подпись поля — это и есть имя переменной,
+    /// поэтому экран не заводит второго списка имён рядом с шаблоном. Пустое значение
+    /// отправляется как пустое: `template::apply` сам отказывает, когда переменной не хватает,
+    /// и это его правило, а не экрана.
+    fn apply_template(
+        &mut self,
+        conn: &mut rusqlite::Connection,
+        project: &crate::project::Project,
+    ) -> Result<String, crate::error::Error> {
+        let name = self
+            .template
+            .clone()
+            .ok_or_else(|| crate::error::Error::InvalidValue {
+                field: "template".to_string(),
+                value: "шаблон не выбран".to_string(),
+            })?;
+        let values: Vec<(String, String)> = self
+            .state
+            .fields
+            .iter()
+            .map(|field| (field.label.clone(), field.value.trim().to_string()))
+            .collect();
+        let applied = crate::template::apply(
+            conn,
+            project,
+            &name,
+            self.template_parent.as_deref(),
+            &values,
+        )?;
+        // Названы первые адреса и общее число: «создано 12» без адресов не даёт найти дерево,
+        // а весь список на двадцать узлов не влез бы в строку состояния.
+        let head: Vec<&str> = applied.created.iter().take(3).map(String::as_str).collect();
+        let tail = if applied.created.len() > head.len() {
+            format!(" и ещё {}", applied.created.len() - head.len())
+        } else {
+            String::new()
+        };
+        // Замена вида — не мелочь: шаблон объявляет `kind`, а место в дереве решает своё, и
+        // без этого числа человек ищет, почему вид не тот, что он написал.
+        let rekinded = match applied.rekinded {
+            0 => String::new(),
+            count => format!(", вид заменён у {count}"),
+        };
+        Ok(format!(
+            "{}: создано {} под {} — {}{tail}{rekinded}",
+            applied.template,
+            applied.created.len(),
+            applied.parent,
+            head.join(", ")
+        ))
+    }
+
     /// Записывает форму: создаёт узел, правит его или добавляет заметку/комментарий.
     ///
     /// Валидация не своя: пустое название, приоритет вне списка и срок не датой отбивает
@@ -1903,6 +1978,22 @@ impl App {
         conn: &mut rusqlite::Connection,
         project: &crate::project::Project,
     ) -> Result<&'static str, crate::error::Error> {
+        // Форма шаблона: поля — имена переменных, отправка разворачивает дерево, а не создаёт
+        // узел. Проверка стоит первой: иначе поля «название» просто не нашлись бы, и форма
+        // молча создала бы пустой узел.
+        if self.state.mode == Mode::Form && self.template.is_some() {
+            let note = self.apply_template(conn, project)?;
+            self.template = None;
+            self.template_parent = None;
+            self.state.fields.clear();
+            self.state.editing = None;
+            self.state.mode = Mode::Board;
+            // Сообщение уходит в строку состояния прямо здесь: адреса — данные из базы, а
+            // `submit` возвращает `&'static str`, и укладывать их туда значило бы течь памятью
+            // ради одной строки.
+            self.say(note);
+            return Ok("");
+        }
         let title = self.field("название").unwrap_or_default().to_string();
         let description = self.field("описание").unwrap_or_default().to_string();
         let priority = self.field("приоритет").unwrap_or_default().to_string();
@@ -2453,6 +2544,73 @@ impl App {
                 self.state.mode = Mode::Overview;
                 return Outcome::Redraw;
             }
+            Intent::TemplatesOpen => {
+                match crate::template::list(&*conn, project) {
+                    Ok(list) => {
+                        self.templates = list;
+                        self.template_row = 0;
+                        self.state.back_to = Some(Mode::Board);
+                        self.state.mode = Mode::Templates;
+                        if self.templates.is_empty() {
+                            self.say("шаблонов нет: их заводят через `tasq template save`");
+                        }
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::Open if self.state.mode == Mode::Templates => {
+                let picked = self.templates.get(self.template_row).cloned();
+                let Some(template) = picked else {
+                    self.fail("в каталоге ничего не выбрано");
+                    return Outcome::Redraw;
+                };
+                // Родитель снимается здесь, пока курсор ещё на доске: в форме он уже двигает
+                // поля, и узел, под которым разворачивают шаблон, потерялся бы.
+                self.template_parent = self.selected().map(|row| row.dot_id.clone());
+                self.template = Some(template.name.clone());
+                if template.variables.is_empty() {
+                    // Переменных нет — форма была бы пустой и отправка бессмысленной: сразу
+                    // разворачиваем, а `apply` ниже сообщит адреса.
+                    self.state.fields.clear();
+                    return match self.apply_template(conn, project) {
+                        Ok(note) => {
+                            self.say(note);
+                            if let Err(err) = self.refresh(conn, project) {
+                                self.fail(describe(&err));
+                            }
+                            Outcome::Redraw
+                        }
+                        Err(err) => {
+                            self.fail(describe(&err));
+                            Outcome::Redraw
+                        }
+                    };
+                }
+                self.state.fields = template
+                    .variables
+                    .iter()
+                    .map(|name| model::Field {
+                        label: name.clone(),
+                        value: String::new(),
+                    })
+                    .collect();
+                self.state.field = 0;
+                self.state.editing = None;
+                self.state.back_to = Some(Mode::Templates);
+                self.state.mode = Mode::Form;
+                return Outcome::Redraw;
+            }
+            Intent::MoveDown if self.state.mode == Mode::Templates => {
+                if !self.templates.is_empty() {
+                    self.template_row = (self.template_row + 1).min(self.templates.len() - 1);
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveUp if self.state.mode == Mode::Templates => {
+                self.template_row = self.template_row.saturating_sub(1);
+                return Outcome::Redraw;
+            }
             Intent::NextOpen => {
                 // Предел десяти: `next` отвечает «за что взяться», а не «вот весь бэклог».
                 // Больше десятка человек всё равно не читает — он берёт первое.
@@ -2498,7 +2656,7 @@ impl App {
             Intent::Back
                 if matches!(
                     self.state.mode,
-                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview
+                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview | Mode::Templates
                 ) =>
             {
                 self.state.mode = Mode::Board;
@@ -2508,12 +2666,17 @@ impl App {
                 self.log.clear();
                 self.log_by_node = false;
                 self.overview = None;
+                self.templates.clear();
+                // Выбранный шаблон снимается вместе с каталогом: иначе следующий Enter в форме
+                // создания узла развернул бы дерево вместо создания одного узла.
+                self.template = None;
+                self.template_parent = None;
                 return Outcome::Redraw;
             }
             Intent::Cancel
                 if matches!(
                     self.state.mode,
-                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview
+                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview | Mode::Templates
                 ) =>
             {
                 self.state.mode = Mode::Board;
@@ -2523,6 +2686,9 @@ impl App {
                 self.log.clear();
                 self.log_by_node = false;
                 self.overview = None;
+                self.templates.clear();
+                self.template = None;
+                self.template_parent = None;
                 return Outcome::Redraw;
             }
             Intent::HoldingsOpen => {
@@ -3176,7 +3342,7 @@ mod tests {
             incomplete: 0,
         });
         app.state.fields = vec![model::Field {
-            label: "описание",
+            label: "описание".to_string(),
             value: text.to_string(),
         }];
         app.state.field = 0;

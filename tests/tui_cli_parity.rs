@@ -477,6 +477,125 @@ fn the_overview_panel_counts_the_same_as_the_dashboard() {
     assert_eq!(total, board_total, "счётчики обзора потеряли узлы");
 }
 
+/// Шаблон, развёрнутый с экрана, создаёт ровно то же дерево, что `template apply` из CLI.
+///
+/// Сверяются адреса созданных узлов и их заголовки: шаблон подставляет `{переменные}` из полей
+/// формы, и разойтись подстановка может молча — узлы появятся, а текст в них будет не тот.
+#[test]
+fn applying_a_template_from_the_screen_matches_the_cli() {
+    let screen_dir = temp_dir("tpl-screen");
+    let cli_dir = temp_dir("tpl-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+    let tree = r#"[{"title":"{feature}: макет","children":[{"title":"{feature}: проверка"}]}]"#;
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    tasq::template::save(&mut conn, Some(&project), "фича", None, tree, "test").expect("шаблон");
+    {
+        let db = cli_dir.join(".tasq").join("tasq.db");
+        let mut cli_conn = tasq::db::open(&db).expect("open");
+        let cli_project = tasq::project::first_project(&cli_conn).expect("project");
+        tasq::template::save(
+            &mut cli_conn,
+            Some(&cli_project),
+            "фича",
+            None,
+            tree,
+            "test",
+        )
+        .expect("шаблон");
+    }
+
+    // Курсор ставится на узел доски ДО выбора шаблона: разворачивание идёт под курсором, и
+    // второй путь (CLI) получает того же родителя флагом `--parent`.
+    app.select_by_id("PAR-1");
+    app.perform(&mut conn, &project, Intent::TemplatesOpen);
+    assert_eq!(app.state.mode, Mode::Templates, "каталог не открылся");
+    assert_eq!(
+        app.state.fields.len(),
+        0,
+        "форма открылась до выбора шаблона"
+    );
+    app.perform(&mut conn, &project, Intent::Open);
+    assert_eq!(app.state.mode, Mode::Form, "форма переменных не открылась");
+    let variable = app
+        .state
+        .fields
+        .iter()
+        .position(|field| field.label == "feature")
+        .expect("переменная feature не спрошена");
+    app.state.fields[variable].value = "оплата".to_string();
+    app.perform(&mut conn, &project, Intent::SubmitForm);
+    assert_eq!(app.state.mode, Mode::Board, "экран не вернулся на доску");
+
+    // Из CLI — на второй базе, с тем же родителем.
+    let (code, _stdout, stderr) = run(
+        &cli_dir,
+        &[
+            "template",
+            "apply",
+            "фича",
+            "--parent",
+            "PAR-1",
+            "--var",
+            "feature=оплата",
+        ],
+    );
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+
+    let read = |conn: &rusqlite::Connection| -> Vec<(String, String)> {
+        let mut stmt = conn
+            .prepare("SELECT path, title FROM nodes WHERE title LIKE '%оплата%' ORDER BY path")
+            .expect("stmt");
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("rows");
+        rows.map(|row| row.expect("row")).collect()
+    };
+    let from_screen = read(&conn);
+    let cli_conn = tasq::db::open(&cli_dir.join(".tasq").join("tasq.db")).expect("open");
+    let from_cli = read(&cli_conn);
+    assert_eq!(from_screen.len(), 2, "экран создал не два узла");
+    assert_eq!(from_screen, from_cli, "дерево с экрана разошлось с CLI");
+
+    // Отрицательный прогон: форма обязана спрашивать РОВНО те имена, что объявлены в шаблоне.
+    // Экран, который спросит не то имя, отправит значение под чужим ключом — и `apply` откажет
+    // «не хватает значений», оставив форму открытой. Проверяется это, а не пустое значение:
+    // пустое — законная подстановка, а промах в имени — ошибка экрана.
+    let (mut conn2, project2, mut app2) = open_app(&screen_dir);
+    app2.perform(&mut conn2, &project2, Intent::TemplatesOpen);
+    app2.perform(&mut conn2, &project2, Intent::Open);
+    let asked: Vec<String> = app2
+        .state
+        .fields
+        .iter()
+        .map(|field| field.label.clone())
+        .collect();
+    let declared = app2
+        .templates
+        .first()
+        .map(|template| template.variables.clone())
+        .expect("шаблон в каталоге");
+    assert_eq!(asked, declared, "форма спрашивает не те имена");
+    for field in &mut app2.state.fields {
+        field.label = "чужое-имя".to_string();
+    }
+    app2.perform(&mut conn2, &project2, Intent::SubmitForm);
+    assert_eq!(
+        app2.state.mode,
+        Mode::Form,
+        "отказ на неизвестной переменной не удержал форму"
+    );
+    let created: i64 = conn2
+        .query_row(
+            "SELECT COUNT(*) FROM nodes WHERE title LIKE '%чужое-имя%' OR title LIKE '%{feature}%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(created, 0, "отказ всё-таки создал узлы");
+}
+
 /// Панель «что дальше» и `tasq next` называют одни и те же узлы в одном порядке.
 ///
 /// Сверяется не вызов библиотеки, а то, что попало в панель: экран мог бы звать `next` с другим

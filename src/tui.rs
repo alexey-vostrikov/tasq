@@ -762,6 +762,7 @@ fn frame_height_for(app: &app::App) -> u16 {
         model::Mode::Next => 4 + app.next.len() as u16 + 5,
         model::Mode::Log => 4 + app.log_rows().len() as u16 + 5,
         model::Mode::Overview => 24,
+        model::Mode::Templates => 4 + app.templates.len() as u16 + 5,
         // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
         // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
         model::Mode::Editor => 20,
@@ -827,6 +828,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         model::Mode::Next => draw_next(frame, app, content, &status),
         model::Mode::Log => draw_log(frame, app, content, &status),
         model::Mode::Overview => draw_overview(frame, app, content, &status),
+        model::Mode::Templates => draw_templates(frame, app, content, &status),
         // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
         model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
@@ -1001,6 +1003,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("V / F", "удалённые / фильтры доски"),
     ("N / L", "что дальше / кто что держит"),
     ("G / I", "журнал изменений / обзор проекта"),
+    ("P", "шаблоны: развернуть дерево под узлом"),
     ("T", "тема"),
     ("PgUp/PgDn", "страница: панель или карточка"),
     ("q", "выход"),
@@ -1378,6 +1381,60 @@ fn draw_form(
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
                 .title(title),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
+/// Каталог шаблонов: из чего развернуть ветку узлов.
+///
+/// Число узлов и имена переменных печатаются рядом с названием: без них выбор шаблона — это
+/// выбор по имени, а «сколько создастся» и «что придётся вписать» человек узнаёт уже после
+/// нажатия, когда дерево появилось.
+fn draw_templates(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    if app.templates.is_empty() {
+        lines.push(
+            Line::from("  шаблонов нет: их заводят через `tasq template save`")
+                .style(theme.dim_style()),
+        );
+    }
+    for (index, template) in app.templates.iter().enumerate() {
+        let nodes = template.tree.count();
+        let vars = if template.variables.is_empty() {
+            "без переменных".to_string()
+        } else {
+            format!("переменные: {}", template.variables.join(", "))
+        };
+        let scope = match template.project.as_deref() {
+            Some(key) => format!(" [{key}]"),
+            None => " [общий]".to_string(),
+        };
+        let text = format!("{:<24}{scope} {nodes} узл.  {vars}", template.name);
+        let mut line = Line::from(text);
+        line = if index == app.template_row {
+            line.style(theme.selected_style())
+        } else {
+            line.style(theme.text_style())
+        };
+        lines.push(line);
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border_style())
+                .title(" шаблоны (Enter — развернуть под узлом курсора, Esc — назад) "),
             status,
             area.width,
             theme,
@@ -3097,7 +3154,7 @@ mod tests {
         };
         let mut app = app::App::new(board);
         app.state.fields = vec![model::Field {
-            label: "описание",
+            label: "описание".to_string(),
             value: "# план\n\nстрока **жирным**".to_string(),
         }];
         app.state.field = 0;
@@ -3147,7 +3204,7 @@ mod tests {
             incomplete: 0,
         });
         text_only.state.fields = vec![model::Field {
-            label: "описание",
+            label: "описание".to_string(),
             value: "# план\n\nстрока".to_string(),
         }];
         text_only.open_editor();

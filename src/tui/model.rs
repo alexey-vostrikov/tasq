@@ -90,6 +90,11 @@ pub enum Mode {
     /// Числа берутся те же, что у MCP-инструмента: второй счёт в интерфейсе разошёлся бы с
     /// отчётом, и спорить было бы нечем.
     Overview,
+    /// Каталог шаблонов (`template ls`): из чего развернуть ветку узлов.
+    ///
+    /// Отдельный экран, а не строка в форме создания: шаблон — это не поле узла, а способ
+    /// завести сразу дерево, и Enter на нём открывает форму переменных самого шаблона.
+    Templates,
     /// Поиск по базе.
     Search,
     /// Справка по клавишам.
@@ -114,6 +119,7 @@ impl Mode {
             Mode::Next => "что дальше",
             Mode::Log => "журнал",
             Mode::Overview => "обзор",
+            Mode::Templates => "шаблоны",
             Mode::Search => "поиск",
             Mode::Help => "справка",
             Mode::Editor => "редактор",
@@ -230,6 +236,8 @@ pub enum Intent {
     LogOpen,
     /// Открыть обзор проекта (`tasq_dashboard`).
     OverviewOpen,
+    /// Открыть каталог шаблонов (`template ls`).
+    TemplatesOpen,
     /// В журнале — отбор по узлу под курсором доски, вкл/выкл.
     LogFilterNode,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
@@ -451,6 +459,17 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 _ => None,
             };
         }
+        Mode::Templates => {
+            // Список шаблонов: двигать выбор и развернуть — Enter. `Esc` закрывает без записи,
+            // поэтому «посмотрел и передумал» не оставляет следов.
+            return match key {
+                K::Char('j') | K::Down => Some(I::MoveDown),
+                K::Char('k') | K::Up => Some(I::MoveUp),
+                K::Enter => Some(I::Open),
+                K::Esc | K::Char('q') => Some(I::Back),
+                _ => None,
+            };
+        }
         Mode::Editor => {
             // В буфере печатный символ — буква, а не команда, поэтому общая таблица сюда не
             // применяется: все клавиши уходят в буфер как есть.
@@ -552,6 +571,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         // `I` — обзор (`info`). Свободна: `i` не занята ничем, и заглавная читается как
         // «сведения о проекте».
         K::Char('I') => Some(I::OverviewOpen),
+        // `P` — шаблоны (pattern). Строчная `p` в карточке переносит узел, и держать обе
+        // буквы рядом значит помнить: заглавная разворачивает дерево, строчная двигает один узел.
+        K::Char('P') => Some(I::TemplatesOpen),
         // `B` — ветка: строчная `b` свободна, но заглавная держит ряд переключателей вида
         // (`D`, `A`, `T`) вместе, и человек ищет их рядом.
         K::Char('B') => Some(I::ToggleBranch),
@@ -679,7 +701,9 @@ pub struct State {
 /// Поле формы: подпись для экрана и значение.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Field {
-    pub label: &'static str,
+    /// Подпись поля. `String`, а не `&'static str`: у формы шаблона подписями служат имена
+    /// `{переменных}`, а они приходят из базы и живут столько же, сколько открытая форма.
+    pub label: String,
     pub value: String,
 }
 
@@ -914,6 +938,7 @@ impl State {
             I::NextOpen => O::Act(I::NextOpen),
             I::LogOpen => O::Act(I::LogOpen),
             I::OverviewOpen => O::Act(I::OverviewOpen),
+            I::TemplatesOpen => O::Act(I::TemplatesOpen),
             I::LogFilterNode => O::Act(I::LogFilterNode),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
@@ -1332,6 +1357,17 @@ mod tests {
         assert_eq!(intent(Mode::Log, K::Char('f')), Some(I::LogFilterNode));
         assert_eq!(intent(Mode::Overview, K::Char('j')), None);
         assert_eq!(intent(Mode::Overview, K::Esc), Some(I::Back));
+    }
+
+    /// `P` открывает каталог шаблонов, `p` в карточке переносит узел — разные дела.
+    #[test]
+    fn shift_p_opens_the_template_catalog_while_p_moves_in_the_card() {
+        assert_eq!(intent(Mode::Board, K::Char('P')), Some(I::TemplatesOpen));
+        assert_eq!(intent(Mode::Node, K::Char('p')), Some(I::MoveNode));
+        assert_eq!(intent(Mode::Board, K::Char('p')), None);
+        assert_eq!(intent(Mode::Templates, K::Char('j')), Some(I::MoveDown));
+        assert_eq!(intent(Mode::Templates, K::Enter), Some(I::Open));
+        assert_eq!(intent(Mode::Templates, K::Esc), Some(I::Back));
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

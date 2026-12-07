@@ -448,6 +448,7 @@ const TUI_SCREENS: &[(&str, Option<Mode>)] = &[
     ("что дальше", Some(Mode::Next)),
     ("журнал", Some(Mode::Log)),
     ("обзор", Some(Mode::Overview)),
+    ("шаблоны", Some(Mode::Templates)),
     ("панель проектов", None),
     ("строка состояния", None),
 ];
