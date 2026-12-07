@@ -79,7 +79,14 @@ fn notes_become_comments_and_the_table_goes() {
     seed_v14(&path);
 
     let outcome = db::migrate(&path).expect("migrate");
-    assert_eq!(outcome.to, 15, "схема не поднялась до v15");
+    // До поддерживаемой, а не до 15: миграция v15 — один шаг, и следующая за ней (v16) обязана
+    // примениться тем же прогоном. Число шагов здесь не проверяется, проверяется результат.
+    assert_eq!(
+        outcome.to,
+        db::SUPPORTED_SCHEMA_VERSION,
+        "схема не поднялась до поддерживаемой версии"
+    );
+    assert!(outcome.to >= 15, "v15 не применена");
 
     let conn = Connection::open(&path).expect("open");
     // Заметки с узлом стали комментариями, тип сохранён префиксом, дата — исходная.

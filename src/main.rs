@@ -1526,6 +1526,15 @@ fn progress(node: &Node) -> String {
     format!("{percent}%")
 }
 
+/// Часы без хвоста «.0»: `12` читается как двенадцать часов, `12.0` — как дробь.
+fn hours_text(hours: f64) -> String {
+    if (hours.fract()).abs() < f64::EPSILON {
+        format!("{hours:.0}")
+    } else {
+        format!("{hours:.1}")
+    }
+}
+
 fn line(node: &Node, indent: usize) -> String {
     let status = &node.effective_status;
     let due = node.due_date.as_deref().unwrap_or("-");
@@ -2206,7 +2215,19 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 node.progress_total,
                 progress(&node)
             );
-            if let Some(hours) = node.estimated_hours {
+            // Оценка контейнера — из детей: печатать своё значение рядом с суммой значило бы
+            // дать два ответа на один вопрос. Остаток назван отдельно, потому что сумма —
+            // входной факт, а не «сколько осталось».
+            if node.estimate_is_derived() {
+                println!(
+                    "estimate  {}h из детей (открыто {}h)",
+                    hours_text(node.child_hours.unwrap_or(0.0)),
+                    hours_text(node.estimate_open().unwrap_or(0.0)),
+                );
+                if let Some(own) = node.estimated_hours {
+                    println!("          своя {own}h не в счёте: у узла есть дети");
+                }
+            } else if let Some(hours) = node.estimated_hours {
                 println!("estimate  {hours}h");
             }
             if let Some(source) = &node.source_ref {
@@ -2482,6 +2503,17 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 print_json(&updated);
             } else {
                 println!("{}", line(&updated, 0));
+            }
+            // Предупреждение, а не отказ: значение сохраняется (человек мог выставить его
+            // раньше, чем завёл детей), но показано не будет — оценка контейнера считается
+            // из детей. Молча принять цифру и не показать её — худший из вариантов.
+            if hours.is_some() && updated.estimate_is_derived() && !cli.json {
+                eprintln!(
+                    "note: у {} есть дети — оценка считается из них ({}h); своё значение сохранено, \
+                     но не показывается",
+                    updated.dot_id,
+                    hours_text(updated.child_hours.unwrap_or(0.0))
+                );
             }
             Ok(ExitCode::SUCCESS)
         }

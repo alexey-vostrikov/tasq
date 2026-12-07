@@ -67,6 +67,14 @@ pub struct Node {
     pub lease_expires_at: Option<String>,
     pub progress_done: f64,
     pub progress_total: f64,
+    /// Сумма оценок детей: `None` — детей нет, и оценка узла своя.
+    ///
+    /// Производное, а не хранимое: своя оценка у контейнера разошлась бы с детьми после
+    /// первого же переноса узла или архивации ветки. `Some(0.0)` — дети есть, но ни один
+    /// не оценён, и это отличается от «детей нет» (`None`), как и `--estimate 0`.
+    pub child_hours: Option<f64>,
+    /// Сколько из `child_hours` уже закрыто (`done`): остаток — их разность.
+    pub child_done_hours: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -89,6 +97,28 @@ impl Node {
 
     pub fn kind(&self) -> Kind {
         Kind::parse(&self.kind).unwrap_or(Kind::Micro)
+    }
+
+    /// Оценка узла с учётом правила «у контейнера — из детей».
+    ///
+    /// Своё значение у узла с детьми не выбрасывается из базы (человек мог вписать его
+    /// раньше), но и не показывается: два числа об одном и том же — это две версии ответа.
+    pub fn estimate(&self) -> Option<f64> {
+        match self.child_hours {
+            Some(sum) => Some(sum),
+            None => self.estimated_hours,
+        }
+    }
+
+    /// Оценка взята из детей, а не из своего поля.
+    pub fn estimate_is_derived(&self) -> bool {
+        self.child_hours.is_some()
+    }
+
+    /// Сколько из оценки ещё не закрыто: арифметика из двух фактов, а не третье поле.
+    pub fn estimate_open(&self) -> Option<f64> {
+        self.child_hours
+            .map(|sum| (sum - self.child_done_hours.unwrap_or(0.0)).max(0.0))
     }
 
     pub fn stored_status(&self) -> Status {
@@ -171,7 +201,8 @@ fn is_key_like(prefix: &str) -> bool {
 }
 
 const NODE_SELECT: &str = "SELECT e.*, COALESCE(p.done_weight, 0) AS progress_done,
-        COALESCE(p.total_weight, 0) AS progress_total
+        COALESCE(p.total_weight, 0) AS progress_total,
+        p.child_hours, p.child_done_hours
    FROM v_node_effective e
    LEFT JOIN v_node_progress p ON p.node_id = e.id";
 
@@ -321,6 +352,8 @@ fn map_node(row: &Row<'_>, project: &Project) -> rusqlite::Result<Node> {
         lease_expires_at: row.get("lease_expires_at")?,
         progress_done: row.get("progress_done")?,
         progress_total: row.get("progress_total")?,
+        child_hours: row.get("child_hours")?,
+        child_done_hours: row.get("child_done_hours")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -1247,6 +1280,8 @@ pub const FIELDS: &[&str] = &[
     "lease_expires_at",
     "progress_done",
     "progress_total",
+    "child_hours",
+    "child_done_hours",
     "created_at",
     "updated_at",
 ];
@@ -1441,7 +1476,9 @@ pub fn by_ids(conn: &Connection, project: &Project, ids: &[i64]) -> Result<Vec<N
     let sql = format!(
         // Нули на месте прогресса — заглушка для общей проекции строки: настоящие значения
         // приходят из `progress_of` ниже, и второй способ читать одно и то же здесь не заводится.
-        "SELECT e.*, 0 AS progress_done, 0 AS progress_total FROM v_node_effective e
+        "SELECT e.*, 0 AS progress_done, 0 AS progress_total,
+                 NULL AS child_hours, NULL AS child_done_hours
+           FROM v_node_effective e
          WHERE e.project_id = ? AND e.deleted_at IS NULL AND e.id IN ({placeholders})"
     );
     let mut values: Vec<Value> = Vec::with_capacity(ids.len() + 1);
@@ -1455,9 +1492,14 @@ pub fn by_ids(conn: &Connection, project: &Project, ids: &[i64]) -> Result<Vec<N
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let progress = progress_of(conn, ids)?;
     for node in &mut nodes {
-        if let Some((done, total)) = progress.get(&node.id) {
-            node.progress_done = *done;
-            node.progress_total = *total;
+        if let Some(facts) = progress.get(&node.id) {
+            node.progress_done = facts.done_weight;
+            node.progress_total = facts.total_weight;
+            // Детей нет — `child_hours` остаётся NULL: это не ноль часов, а «оценивать не из чего».
+            if facts.child_count > 0 {
+                node.child_hours = Some(facts.child_hours);
+                node.child_done_hours = Some(facts.child_done_hours);
+            }
         }
     }
     for node in &mut nodes {
@@ -1465,6 +1507,19 @@ pub fn by_ids(conn: &Connection, project: &Project, ids: &[i64]) -> Result<Vec<N
     }
     nodes.sort_by_key(|node| path_sort_key(&node.path));
     Ok(nodes)
+}
+
+/// Факты поддерева, которые читаются одним обходом: прогресс по весам и часы по детям.
+///
+/// Одним, потому что оба — свойства одного и того же поддерева. Второй запрос с тем же
+/// рекурсивным обходом удвоил бы цену чтения дельты, а цена у неё уже измерена.
+#[derive(Debug, Clone, Copy, Default)]
+struct SubtreeFacts {
+    done_weight: f64,
+    total_weight: f64,
+    child_count: i64,
+    child_hours: f64,
+    child_done_hours: f64,
 }
 
 /// Прогресс поддерева для названных узлов — обходом только их поддеревьев.
@@ -1475,7 +1530,7 @@ pub fn by_ids(conn: &Connection, project: &Project, ids: &[i64]) -> Result<Vec<N
 fn progress_of(
     conn: &Connection,
     ids: &[i64],
-) -> Result<std::collections::HashMap<i64, (f64, f64)>> {
+) -> Result<std::collections::HashMap<i64, SubtreeFacts>> {
     let placeholders = (0..ids.len()).map(|_| "?").collect::<Vec<_>>().join(", ");
     let sql = format!(
         "WITH RECURSIVE tree(root_id, node_id, steps) AS (
@@ -1487,7 +1542,12 @@ fn progress_of(
          )
          SELECT t.root_id,
                 SUM(CASE WHEN n.status = 'done' THEN n.weight ELSE 0 END) AS done_weight,
-                SUM(n.weight) AS total_weight
+                SUM(n.weight) AS total_weight,
+                SUM(CASE WHEN t.steps > 0 THEN 1 ELSE 0 END) AS child_count,
+                SUM(CASE WHEN t.steps > 0 THEN COALESCE(n.estimated_hours, 0) ELSE 0 END)
+                    AS child_hours,
+                SUM(CASE WHEN t.steps > 0 AND n.status = 'done'
+                         THEN COALESCE(n.estimated_hours, 0) ELSE 0 END) AS child_done_hours
          FROM tree t
          JOIN nodes n ON n.id = t.node_id AND n.deleted_at IS NULL
          GROUP BY t.root_id",
@@ -1495,7 +1555,16 @@ fn progress_of(
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(ids.iter()), |row| {
-        Ok((row.get::<_, i64>(0)?, (row.get(1)?, row.get(2)?)))
+        Ok((
+            row.get::<_, i64>(0)?,
+            SubtreeFacts {
+                done_weight: row.get(1)?,
+                total_weight: row.get(2)?,
+                child_count: row.get(3)?,
+                child_hours: row.get(4)?,
+                child_done_hours: row.get(5)?,
+            },
+        ))
     })?;
     Ok(rows.collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?)
 }
@@ -1516,7 +1585,8 @@ pub fn list_all(conn: &Connection, filter: &Filter<'_>) -> Result<Vec<Node>> {
     }
     let mut sql = String::from(
         "SELECT e.*, pr.key AS project_key, COALESCE(p.done_weight, 0) AS progress_done,
-                COALESCE(p.total_weight, 0) AS progress_total
+                COALESCE(p.total_weight, 0) AS progress_total,
+                p.child_hours, p.child_done_hours
            FROM v_node_effective e
            JOIN projects pr ON pr.id = e.project_id
            LEFT JOIN v_node_progress p ON p.node_id = e.id

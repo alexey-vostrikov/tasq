@@ -43,11 +43,19 @@ impl Metric {
     }
 
     /// Выражение SQL, дающее вклад узла в метрику.
+    ///
+    /// Часы у контейнера — ноль, а не своё поле: оценка контейнера считается из детей (spec
+    /// §12.1), и вклад детей уже посчитан их собственными строками. Считать оба значило бы
+    /// удвоить работу одного поддерева — именно так и выходило «9 эпиков на 40 ч против
+    /// 47 задач на 285 ч».
     fn weight_sql(self) -> &'static str {
         match self {
             Metric::Count => "1.0",
             Metric::Points => "n.weight",
-            Metric::Hours => "COALESCE(n.estimated_hours, 0.0)",
+            Metric::Hours => {
+                "CASE WHEN EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = n.id \
+                 AND c.deleted_at IS NULL) THEN 0.0 ELSE COALESCE(n.estimated_hours, 0.0) END"
+            }
         }
     }
 }

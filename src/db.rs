@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, Result};
 
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 15;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 16;
 pub const DB_DIR: &str = ".tasq";
 pub const DB_FILE: &str = "tasq.db";
 
@@ -66,6 +66,12 @@ fn migrations() -> Vec<(i64, String)> {
     all.push((
         15,
         include_str!("../migrations/0015_notes_into_comments.sql").to_string(),
+    ));
+    // v16: оценка эпика считается из детей тем же обходом, что и прогресс.
+    all.push((
+        16,
+        include_str!("../migrations/0016_estimate_from_children.sql")
+            .replace("__MAX_DEPTH__", &crate::node::MAX_DEPTH.to_string()),
     ));
     all
 }

@@ -2,7 +2,7 @@
 
 Файл сгенерирован командой `tasq docs` из пустой базы, созданной текущими миграциями: это фактические `CREATE TABLE` и `CREATE VIEW`, а не их пересказ.
 
-Версия схемы: **v15**.
+Версия схемы: **v16**.
 
 ## Таблицы
 
@@ -337,7 +337,9 @@ WITH RECURSIVE tree(ancestor_id, node_id, steps) AS (
   SELECT t.ancestor_id, n.id, t.steps + 1
   FROM tree t
   JOIN nodes n ON n.parent_id = t.node_id
-  -- Сторож завершаемости и предел глубины — одно число.
+  -- Сторож: на цикле или на дереве глубже предела обход прекращается, а не идёт по кругу.
+  -- Заглушку `16` подставляет db.rs из `node::MAX_DEPTH`: предел глубины живёт
+  -- одним числом в коде, а не вторым литералом в SQL (это уже расходилось в v8: 64 против 16).
   WHERE t.steps < 16
 )
 SELECT
@@ -345,7 +347,11 @@ SELECT
   COUNT(*)                                                            AS total_count,
   SUM(CASE WHEN n.status = 'done' THEN 1 ELSE 0 END)                  AS done_count,
   SUM(n.weight)                                                       AS total_weight,
-  SUM(CASE WHEN n.status = 'done' THEN n.weight ELSE 0 END)           AS done_weight
+  SUM(CASE WHEN n.status = 'done' THEN n.weight ELSE 0 END)           AS done_weight,
+  SUM(CASE WHEN t.steps > 0 THEN 1 ELSE 0 END)                        AS child_count,
+  SUM(CASE WHEN t.steps > 0 THEN COALESCE(n.estimated_hours, 0) END)  AS child_hours,
+  SUM(CASE WHEN t.steps > 0 AND n.status = 'done'
+           THEN COALESCE(n.estimated_hours, 0) ELSE 0 END)            AS child_done_hours
 FROM tree t
 JOIN nodes n ON n.id = t.node_id AND n.deleted_at IS NULL
 GROUP BY t.ancestor_id

@@ -958,9 +958,14 @@ pub fn time_report(
     };
 
     let mut sql = String::from(
-        "SELECT n.path, n.title, n.estimated_hours, COALESCE(h.hours, 0.0),
+        // Оценка берётся по тому же правилу, что в `Node::estimate`: у узла с детьми — сумма
+        // детей (`child_hours` из `v_node_progress`), у листа — своя. Иначе `tasq time` печатал бы
+        // «из головы» рядом с фактом, который считается из попыток, и расхождение выглядело бы
+        // переработкой.
+        "SELECT n.path, n.title, COALESCE(p.child_hours, n.estimated_hours), COALESCE(h.hours, 0.0),
                 (SELECT COUNT(*) FROM attempts a WHERE a.node_id = n.id)
          FROM nodes n
+         LEFT JOIN v_node_progress p ON p.node_id = n.id
          LEFT JOIN v_attempt_hours h ON h.node_id = n.id
          WHERE n.project_id = ?1 AND n.deleted_at IS NULL",
     );
