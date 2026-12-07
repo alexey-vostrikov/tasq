@@ -21,10 +21,29 @@ use super::NEXT_LIMIT;
 use super::actions;
 use super::hits;
 use super::model::{self, Intent, Key, Mode, Outcome, State};
+use super::{AT_RISK_THRESHOLD, LOG_LIMIT};
 use crate::lease::Outcome as LeaseOutcome;
 use crate::overview;
 
-/// Экран целиком: данные и положение курсора.
+/// Сводка обзора проекта — то, что показывает `I`.
+///
+/// Собрана из тех же чтений, что MCP-инструмент `tasq_dashboard`: счётчики из доски, находки из
+/// `risk::without_dates`, риск из `burnup::at_risk`, живые аренды из `lease::holdings`. Отдельный
+/// запрос под панель дал бы второй счёт, который разошёлся бы с отчётом.
+#[derive(Debug, Clone, Default)]
+pub struct Overview {
+    /// Сколько узлов в каждом статусе, по порядку колонок доски.
+    pub columns: Vec<(String, usize)>,
+    /// Живых аренд.
+    pub leases: usize,
+    /// Узлов со сроком, которые отстают сильнее порога (`burnup::at_risk`).
+    pub at_risk: Vec<(String, i64)>,
+    /// Находки без дат: застой, брошенная работа, блокер без владельца, пустой контейнер.
+    pub findings: Vec<String>,
+    /// Живых узлов в проекте — знаменатель для «нечего проверять».
+    pub nodes: usize,
+}
+
 /// Уровень сообщения в строке состояния.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Level {
@@ -185,6 +204,18 @@ pub struct App {
     pub next: Vec<crate::edge::Candidate>,
     /// Курсор панели «что дальше».
     pub next_row: usize,
+    /// Записи журнала проекта (`tasq log`), свежие первыми.
+    pub log: Vec<crate::activity::Record>,
+    /// Курсор журнала.
+    pub log_row: usize,
+    /// Отбор журнала по узлу под курсором доски.
+    ///
+    /// Отдельным флагом, а не фильтром в запросе: `activity::Filter` отбирает по сущности и
+    /// действию, а не по узлу, и притворяться, что он умеет третье, значило бы соврать в
+    /// декларации аргументов.
+    pub log_by_node: bool,
+    /// Сводка обзора: счётчики проекта и текущие находки.
+    pub overview: Option<Overview>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -282,6 +313,10 @@ impl App {
             history: Vec::new(),
             next: Vec::new(),
             next_row: 0,
+            log: Vec::new(),
+            log_row: 0,
+            log_by_node: false,
+            overview: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -1308,6 +1343,19 @@ impl App {
             .get(self.state.row)
     }
 
+    /// Записи журнала, которые видно на экране: все или только по узлу под курсором.
+    ///
+    /// Отбор по узлу делается здесь, а не в SQL, потому что `activity::Filter` отбирает по
+    /// сущности и действию. Имя узла берётся у доски, а не у карточки: журнал открывают с
+    /// доски, и курсор там — единственное, что человек только что выбрал.
+    pub fn log_rows(&self) -> Vec<&crate::activity::Record> {
+        let node = self.selected().map(|row| row.dot_id.as_str());
+        self.log
+            .iter()
+            .filter(|record| !self.log_by_node || record.dot_id.as_deref() == node)
+            .collect()
+    }
+
     /// Значение текущей колонки в терминах статуса.
     pub fn selected_status(&self) -> Option<&str> {
         self.board
@@ -1394,16 +1442,17 @@ impl App {
                         // Панель держателей — свой список со своим курсором: `j`/`k` двигают ЕЁ
                         // строку, а не доску под ней. Перехват здесь, потому что модель на
                         // `MoveDown` двигает доску сама и до исполнения намерение не доходит.
-                        if matches!(self.state.mode, model::Mode::Holdings | model::Mode::Next)
-                            && matches!(
-                                intent,
-                                Intent::MoveDown
-                                    | Intent::MoveUp
-                                    | Intent::Open
-                                    | Intent::Cancel
-                                    | Intent::Back
-                            )
-                        {
+                        if matches!(
+                            self.state.mode,
+                            model::Mode::Holdings | model::Mode::Next | model::Mode::Log
+                        ) && matches!(
+                            intent,
+                            Intent::MoveDown
+                                | Intent::MoveUp
+                                | Intent::Open
+                                | Intent::Cancel
+                                | Intent::Back
+                        ) {
                             return Outcome::Act(intent);
                         }
                         // `r` на удалённом узле возвращает его. Перехват здесь, а не в `perform`:
@@ -2322,6 +2371,88 @@ impl App {
                 };
                 return self.reload(conn, project, shown);
             }
+            Intent::LogOpen => {
+                match crate::activity::recent(&*conn, project.id, LOG_LIMIT) {
+                    Ok(records) => {
+                        self.log = records;
+                        self.log_row = 0;
+                        self.log_by_node = false;
+                        self.state.back_to = Some(Mode::Board);
+                        self.state.mode = Mode::Log;
+                        if self.log.is_empty() {
+                            self.say("журнал пуст: в проекте ещё ничего не менялось");
+                        }
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::LogFilterNode => {
+                // Отбор по узлу — поверх прочитанного, а не новым запросом: журнал уже в памяти,
+                // и вопрос «что было с этой задачей» задают по тому узлу, что под курсором.
+                self.log_by_node = !self.log_by_node;
+                self.log_row = 0;
+                let node = self.selected().map(|row| row.dot_id.clone());
+                match (self.log_by_node, node) {
+                    (true, Some(dot)) => self.say(format!("журнал: только {dot}")),
+                    (true, None) => self.say("курсор не на узле: отбор не по чему"),
+                    (false, _) => self.say("журнал: весь проект"),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveDown if self.state.mode == Mode::Log => {
+                let shown = self.log_rows().len();
+                if shown > 0 {
+                    self.log_row = (self.log_row + 1).min(shown - 1);
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveUp if self.state.mode == Mode::Log => {
+                self.log_row = self.log_row.saturating_sub(1);
+                return Outcome::Redraw;
+            }
+            Intent::OverviewOpen => {
+                // Собирается из тех же чтений, что `tasq_dashboard`. Ошибка любого из них не
+                // должна оставлять панель пустой: показывается то, что удалось прочитать, а в
+                // строке состояния — что не удалось.
+                let mut summary = Overview {
+                    columns: self
+                        .board
+                        .columns
+                        .iter()
+                        .map(|column| (column.status.clone(), column.count))
+                        .collect(),
+                    ..Overview::default()
+                };
+                match crate::lease::holdings(&*conn, project) {
+                    Ok(live) => summary.leases = live.len(),
+                    Err(err) => self.fail(describe(&err)),
+                }
+                match crate::burnup::at_risk(&*conn, project, AT_RISK_THRESHOLD) {
+                    Ok(list) => {
+                        summary.at_risk = list
+                            .into_iter()
+                            .map(|risk| (risk.dot_id, risk.days_left))
+                            .collect()
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                match crate::risk::without_dates(&*conn, project, crate::risk::DEFAULT_STALE_DAYS) {
+                    Ok(report) => {
+                        summary.nodes = report.nodes;
+                        summary.findings = report
+                            .findings
+                            .into_iter()
+                            .map(|finding| format!("{}: {}", finding.dot_id, finding.detail))
+                            .collect()
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                self.overview = Some(summary);
+                self.state.back_to = Some(Mode::Board);
+                self.state.mode = Mode::Overview;
+                return Outcome::Redraw;
+            }
             Intent::NextOpen => {
                 // Предел десяти: `next` отвечает «за что взяться», а не «вот весь бэклог».
                 // Больше десятка человек всё равно не читает — он берёт первое.
@@ -2364,18 +2495,34 @@ impl App {
                 self.next_row = self.next_row.saturating_sub(1);
                 return Outcome::Redraw;
             }
-            Intent::Back if matches!(self.state.mode, Mode::Holdings | Mode::Next) => {
+            Intent::Back
+                if matches!(
+                    self.state.mode,
+                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview
+                ) =>
+            {
                 self.state.mode = Mode::Board;
                 self.state.back_to = None;
                 self.holdings.clear();
                 self.next.clear();
+                self.log.clear();
+                self.log_by_node = false;
+                self.overview = None;
                 return Outcome::Redraw;
             }
-            Intent::Cancel if matches!(self.state.mode, Mode::Holdings | Mode::Next) => {
+            Intent::Cancel
+                if matches!(
+                    self.state.mode,
+                    Mode::Holdings | Mode::Next | Mode::Log | Mode::Overview
+                ) =>
+            {
                 self.state.mode = Mode::Board;
                 self.state.back_to = None;
                 self.holdings.clear();
                 self.next.clear();
+                self.log.clear();
+                self.log_by_node = false;
+                self.overview = None;
                 return Outcome::Redraw;
             }
             Intent::HoldingsOpen => {

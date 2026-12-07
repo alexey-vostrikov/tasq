@@ -446,6 +446,8 @@ const TUI_SCREENS: &[(&str, Option<Mode>)] = &[
     // Панель держателей — отдельный режим со своими клавишами: список, а не доска.
     ("держатели", Some(Mode::Holdings)),
     ("что дальше", Some(Mode::Next)),
+    ("журнал", Some(Mode::Log)),
+    ("обзор", Some(Mode::Overview)),
     ("панель проектов", None),
     ("строка состояния", None),
 ];

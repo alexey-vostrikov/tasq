@@ -760,6 +760,8 @@ fn frame_height_for(app: &app::App) -> u16 {
         // превращалась бы в одну строку заголовка.
         model::Mode::Holdings => 4 + app.holdings.len() as u16 + 5,
         model::Mode::Next => 4 + app.next.len() as u16 + 5,
+        model::Mode::Log => 4 + app.log_rows().len() as u16 + 5,
+        model::Mode::Overview => 24,
         // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
         // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
         model::Mode::Editor => 20,
@@ -823,6 +825,8 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         model::Mode::Filter => draw_filter(frame, app, content, &status),
         model::Mode::Holdings => draw_holdings(frame, app, content, &status),
         model::Mode::Next => draw_next(frame, app, content, &status),
+        model::Mode::Log => draw_log(frame, app, content, &status),
+        model::Mode::Overview => draw_overview(frame, app, content, &status),
         // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
         model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
@@ -996,6 +1000,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("B", "ветка"),
     ("V / F", "удалённые / фильтры доски"),
     ("N / L", "что дальше / кто что держит"),
+    ("G / I", "журнал изменений / обзор проекта"),
     ("T", "тема"),
     ("PgUp/PgDn", "страница: панель или карточка"),
     ("q", "выход"),
@@ -1373,6 +1378,152 @@ fn draw_form(
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
                 .title(title),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
+/// Журнал проекта: что произошло и когда (`tasq log`).
+///
+/// Сущность печатается отдельной колонкой: без неё `create` у узла и у комментария — одна и та
+/// же строка, и по журналу нельзя понять, что именно создано. Это та же причина, по которой
+/// колонка есть в CLI.
+fn draw_log(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let rows = app.log_rows();
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    if rows.is_empty() {
+        let text = if app.log_by_node {
+            "  по этому узлу записей нет".to_string()
+        } else {
+            "  журнал пуст".to_string()
+        };
+        lines.push(Line::from(text).style(theme.dim_style()));
+    }
+    for (index, record) in rows.iter().enumerate() {
+        let target = record.dot_id.as_deref().unwrap_or("-");
+        let change = match (&record.old_value, &record.new_value) {
+            (Some(old), Some(new)) => format!(" [{old} -> {new}]"),
+            (None, Some(new)) => format!(" [-> {new}]"),
+            (Some(old), None) => format!(" [{old} ->]"),
+            (None, None) => String::new(),
+        };
+        let detail = match record.summary.as_deref() {
+            Some(summary) => format!(" {summary}{change}"),
+            None => change,
+        };
+        let text = format!(
+            "{} {:<8} {:<10} {:<12}{}",
+            stamp(&record.created_at),
+            record.entity_type,
+            record.action,
+            target,
+            detail
+        );
+        let mut line = Line::from(text);
+        line = if index == app.log_row {
+            line.style(theme.selected_style())
+        } else {
+            line.style(theme.text_style())
+        };
+        lines.push(line);
+    }
+    let title = if app.log_by_node {
+        " журнал (f — весь проект, Esc — назад) "
+    } else {
+        " журнал (f — только этот узел, Esc — назад) "
+    };
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border_style())
+                .title(title),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
+/// Обзор проекта: счётчики, что под угрозой, что без дат (`tasq_dashboard`).
+fn draw_overview(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    let Some(summary) = app.overview.as_ref() else {
+        lines.push(Line::from("  сводки нет").style(theme.dim_style()));
+        frame.render_widget(
+            Paragraph::new(lines).block(with_status(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(theme.border_style())
+                    .title(" обзор (Esc — назад) "),
+                status,
+                area.width,
+                theme,
+                false,
+            )),
+            area,
+        );
+        return;
+    };
+    let heading = |text: &'static str| Line::from(text).style(theme.header_style());
+    let counts: Vec<String> = summary
+        .columns
+        .iter()
+        .map(|(status, count)| format!("{status} {count}"))
+        .collect();
+    lines.push(Line::from(format!(
+        "узлов {:<6} аренд {:<6} со сроком под угрозой {}",
+        summary.nodes,
+        summary.leases,
+        summary.at_risk.len()
+    )));
+    lines.push(Line::from(counts.join("   ")));
+    if summary.at_risk.is_empty() {
+        lines.push(
+            Line::from("под угрозой никого: либо всё в срок, либо сроков нет")
+                .style(theme.dim_style()),
+        );
+    } else {
+        lines.push(heading("под угрозой"));
+        for (dot_id, days_left) in summary.at_risk.iter().take(5) {
+            let when = match days_left {
+                days if *days < 0 => format!("просрочен на {} дн", -days),
+                0 => "срок сегодня".to_string(),
+                days => format!("{days} дн до срока"),
+            };
+            lines.push(Line::from(format!("{dot_id:<14} {when}")));
+        }
+    }
+    if !summary.findings.is_empty() {
+        lines.push(heading("без дат"));
+        for finding in summary.findings.iter().take(5) {
+            lines.push(Line::from(format!("· {finding}")));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border_style())
+                .title(" обзор (Esc — назад) "),
             status,
             area.width,
             theme,
@@ -2696,6 +2847,18 @@ const CARD_TITLE: &str = " <- карточка ";
 /// Десять — потому что `next` отвечает «за что взяться», а не «вот весь бэклог»: человек читает
 /// первые строки, остальные только занимают экран.
 const NEXT_LIMIT: usize = 10;
+
+/// Сколько записей журнала читать в панель `G`.
+///
+/// Пятьдесят: журнал нужен, чтобы понять «что тут происходило», а не чтобы его весь пролистать.
+/// Дальше — `tasq log` с фильтрами и своим `--limit`.
+const LOG_LIMIT: i64 = 50;
+
+/// Порог «под угрозой» для обзора — 0.2 из spec §11, тот же, что у `tasq_dashboard`.
+///
+/// Не своё число: панель обзора и отчёт обязаны считать одинаково, иначе два экрана назовут
+/// разные узлы рисковыми.
+const AT_RISK_THRESHOLD: f64 = 0.2;
 
 /// Сколько переходов истории показывать в карточке.
 ///

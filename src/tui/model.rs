@@ -79,6 +79,17 @@ pub enum Mode {
     /// Отдельный экран, а не строка на доске: доска отвечает «что есть», а `next` — «за что
     /// браться», и второе считается по срокам, приоритету и разблокировке, а не по расположению.
     Next,
+    /// Журнал изменений проекта (`tasq log`): что произошло и когда.
+    ///
+    /// Не история узла: журнал отвечает «что менялось в проекте», история — «когда этот узел
+    /// стал `done`». Разные вопросы, разные таблицы, и сводить их в один экран значило бы
+    /// отвечать на оба неточно.
+    Log,
+    /// Обзор проекта (`tasq_dashboard`): счётчики, что под угрозой, что без дат.
+    ///
+    /// Числа берутся те же, что у MCP-инструмента: второй счёт в интерфейсе разошёлся бы с
+    /// отчётом, и спорить было бы нечем.
+    Overview,
     /// Поиск по базе.
     Search,
     /// Справка по клавишам.
@@ -101,6 +112,8 @@ impl Mode {
             Mode::Filter => "фильтр",
             Mode::Holdings => "держатели",
             Mode::Next => "что дальше",
+            Mode::Log => "журнал",
+            Mode::Overview => "обзор",
             Mode::Search => "поиск",
             Mode::Help => "справка",
             Mode::Editor => "редактор",
@@ -213,6 +226,12 @@ pub enum Intent {
     HoldingsOpen,
     /// Открыть панель «что дальше» (`tasq next`): кандидаты с причиной выбора.
     NextOpen,
+    /// Открыть журнал изменений проекта (`tasq log`).
+    LogOpen,
+    /// Открыть обзор проекта (`tasq_dashboard`).
+    OverviewOpen,
+    /// В журнале — отбор по узлу под курсором доски, вкл/выкл.
+    LogFilterNode,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
     ///
     /// Панель — не доска: у неё нет курсора, и двигать там нечего. Поэтому прокручивается само
@@ -413,6 +432,25 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 _ => None,
             };
         }
+        Mode::Log => {
+            // `f` — отбор «только этот узел»: журнал проекта длинный, и вопрос «что было с
+            // этой задачей» задают чаще, чем «что было вообще». Отбор идёт по узлу под
+            // курсором доски — того, с которого журнал открыли.
+            return match key {
+                K::Char('j') | K::Down => Some(I::MoveDown),
+                K::Char('k') | K::Up => Some(I::MoveUp),
+                K::Char('f') => Some(I::LogFilterNode),
+                K::Esc | K::Char('q') => Some(I::Back),
+                _ => None,
+            };
+        }
+        Mode::Overview => {
+            // Обзор — сводка, а не список: двигать в нём нечего, только читать и закрыть.
+            return match key {
+                K::Esc | K::Char('q') | K::Enter => Some(I::Back),
+                _ => None,
+            };
+        }
         Mode::Editor => {
             // В буфере печатный символ — буква, а не команда, поэтому общая таблица сюда не
             // применяется: все клавиши уходят в буфер как есть.
@@ -508,6 +546,12 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
         // подтверждению («нет»), и делать её же открытием панели значило бы, что отказ и переход
         // в один экран делят клавишу.
         K::Char('N') => Some(I::NextOpen),
+        // `G` — журнал (`log` → журнал). Не `L`: `L` уже держатели, а `J` рядом с `j`/`k`
+        // читалась бы как движение.
+        K::Char('G') => Some(I::LogOpen),
+        // `I` — обзор (`info`). Свободна: `i` не занята ничем, и заглавная читается как
+        // «сведения о проекте».
+        K::Char('I') => Some(I::OverviewOpen),
         // `B` — ветка: строчная `b` свободна, но заглавная держит ряд переключателей вида
         // (`D`, `A`, `T`) вместе, и человек ищет их рядом.
         K::Char('B') => Some(I::ToggleBranch),
@@ -868,6 +912,9 @@ impl State {
             I::FilterOpen => O::Act(I::FilterOpen),
             I::HoldingsOpen => O::Act(I::HoldingsOpen),
             I::NextOpen => O::Act(I::NextOpen),
+            I::LogOpen => O::Act(I::LogOpen),
+            I::OverviewOpen => O::Act(I::OverviewOpen),
+            I::LogFilterNode => O::Act(I::LogFilterNode),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
             // Прокрутку двигает приложение: предел и шаг знает кадр, а модель состояния кадра не
@@ -1269,6 +1316,22 @@ mod tests {
         assert_eq!(intent(Mode::Next, K::Char('j')), Some(I::MoveDown));
         assert_eq!(intent(Mode::Next, K::Enter), Some(I::Open));
         assert_eq!(intent(Mode::Next, K::Esc), Some(I::Back));
+    }
+
+    /// `G` и `I` открывают журнал и обзор и не спорят с `j`/`k` и с `H` (справка).
+    ///
+    /// `J` рядом с `j`/`k` читалась бы как движение по списку, а `H` уже занята справкой;
+    /// поэтому журнал — `G` (`log` → журнал), обзор — `I` (сведения).
+    #[test]
+    fn shift_g_and_shift_i_open_the_log_and_the_overview() {
+        assert_eq!(intent(Mode::Board, K::Char('G')), Some(I::LogOpen));
+        assert_eq!(intent(Mode::Board, K::Char('I')), Some(I::OverviewOpen));
+        assert_eq!(intent(Mode::Board, K::Char('H')), Some(I::Help));
+        assert_ne!(intent(Mode::Board, K::Char('j')), Some(I::LogOpen));
+        // В журнале `f` переключает отбор по узлу, в обзоре двигать нечего.
+        assert_eq!(intent(Mode::Log, K::Char('f')), Some(I::LogFilterNode));
+        assert_eq!(intent(Mode::Overview, K::Char('j')), None);
+        assert_eq!(intent(Mode::Overview, K::Esc), Some(I::Back));
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

@@ -382,6 +382,101 @@ fn claiming_from_the_board_matches_the_cli() {
     );
 }
 
+/// Журнал проекта в панели — тот же, что `tasq log --json`.
+///
+/// Сверяются идентификаторы записей, а не текст строк: порядок и набор обязаны совпасть, а
+/// форматирование — дело экрана.
+#[test]
+fn the_log_panel_matches_the_log_command() {
+    let dir = temp_dir("log");
+    seed(&dir);
+    let (mut conn, project, mut app) = open_app(&dir);
+    // Событие делаем настоящим путём, иначе журнал на пустой фикстуре пуст и сверять нечего.
+    tasq::node::update(
+        &mut conn,
+        &project,
+        "1",
+        tasq::node::Patch {
+            title: Some("первый узел, переименован"),
+            ..Default::default()
+        },
+    )
+    .expect("правка");
+    app.perform(&mut conn, &project, Intent::LogOpen);
+    assert_eq!(app.state.mode, Mode::Log, "журнал не открылся");
+    let from_screen: Vec<i64> = app.log_rows().iter().map(|r| r.id).collect();
+    assert!(!from_screen.is_empty(), "журнал пуст на фикстуре");
+
+    let (code, stdout, stderr) = run(&dir, &["log", "--json", "--limit", "50"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let from_cli: Vec<i64> = value
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|row| row["id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(from_screen, from_cli, "журнал панели разошёлся с `log`");
+
+    // Отрицательный прогон: отбор по узлу обязан сократить список и не оставить чужих записей.
+    app.perform(&mut conn, &project, Intent::LogFilterNode);
+    assert!(app.log_by_node, "отбор по узлу не включился");
+    let by_node: Vec<i64> = app.log_rows().iter().map(|r| r.id).collect();
+    assert!(
+        by_node.len() < from_screen.len(),
+        "отбор по узлу ничего не отсеял: {} из {}",
+        by_node.len(),
+        from_screen.len()
+    );
+    assert!(
+        app.log_rows()
+            .iter()
+            .all(|record| record.dot_id.as_deref() == Some("PAR-1")),
+        "в отборе по узлу остались чужие записи"
+    );
+}
+
+/// Обзор проекта называет те же числа, что `tasq dashboard` через MCP.
+///
+/// Сверяется не текст, а числа: счётчики по статусам, живые аренды и находки без дат. Второй
+/// счёт в интерфейсе разошёлся бы с отчётом, и спорить было бы нечем.
+#[test]
+fn the_overview_panel_counts_the_same_as_the_dashboard() {
+    let dir = temp_dir("overview");
+    seed(&dir);
+    let (mut conn, project, mut app) = open_app(&dir);
+    tasq::lease::claim(
+        &mut conn,
+        &project,
+        "PAR-1",
+        &tasq::lease::ClaimRequest::new("agent-a"),
+    )
+    .expect("claim");
+    app.perform(&mut conn, &project, Intent::OverviewOpen);
+    assert_eq!(app.state.mode, Mode::Overview, "обзор не открылся");
+    let summary = app.overview.as_ref().expect("сводка");
+
+    // Знаменатель и аренды сверяются с библиотекой напрямую: у `dashboard` нет CLI-команды,
+    // он MCP-инструмент, и его числа приходят из тех же трёх функций.
+    let live = tasq::lease::holdings(&conn, &project).expect("holdings");
+    assert_eq!(summary.leases, live.len(), "аренды в обзоре разошлись");
+    let report =
+        tasq::risk::without_dates(&conn, &project, tasq::risk::DEFAULT_STALE_DAYS).expect("report");
+    assert_eq!(summary.nodes, report.nodes, "знаменатель разошёлся");
+    assert_eq!(
+        summary.findings.len(),
+        report.findings.len(),
+        "находки без дат разошлись"
+    );
+
+    // Счётчики колонок — сумма узлов доски. Проверяется равенство сумм, а не каждая колонка:
+    // колонки приходят из той же доски, и сравнивать их с ней же значило бы сверять себя с собой,
+    // а вот потерять узлы при сборке сводки — реальная ошибка.
+    let total: usize = summary.columns.iter().map(|(_, count)| count).sum();
+    let board_total: usize = app.board.columns.iter().map(|column| column.count).sum();
+    assert_eq!(total, board_total, "счётчики обзора потеряли узлы");
+}
+
 /// Панель «что дальше» и `tasq next` называют одни и те же узлы в одном порядке.
 ///
 /// Сверяется не вызов библиотеки, а то, что попало в панель: экран мог бы звать `next` с другим
