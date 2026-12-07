@@ -59,6 +59,22 @@ fn a_finding_names_its_line_its_rule_and_exits_one() {
     assert!(stdout.contains("table-columns"), "{stdout}");
 }
 
+/// Адресом считается только адрес проекта этой базы: имя стандарта в тексте — не ссылка.
+#[test]
+fn a_name_of_a_standard_is_not_a_reference() {
+    let dir = temp_dir("standard");
+    run(&dir, &["init", "--key", "LNT", "--name", "линт"]);
+    let (code, stdout, _) = run(
+        &dir,
+        &[
+            "lint",
+            "--text",
+            "сравни UTF-16, SHA-1 и AES-256, а также P-256",
+        ],
+    );
+    assert_eq!(code, 0, "имена стандартов приняты за адреса: {stdout}");
+}
+
 /// Ссылка проверяется по базе: адрес, которого нет, — это опечатка.
 #[test]
 fn a_node_reference_is_checked_against_the_database() {

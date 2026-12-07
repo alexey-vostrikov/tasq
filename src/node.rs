@@ -373,6 +373,32 @@ fn resolve_in(conn: &Connection, project: &Project, reference: &str) -> Result<N
     node.ok_or_else(|| Error::NodeNotFound(reference.to_string()))
 }
 
+/// Есть ли в базе узел с таким адресом — в любом проекте, включая архивные.
+///
+/// Отдельно от [`resolve`], и по трём причинам сразу. `resolve` работает в контексте проекта и
+/// не любит чужой ключ; архивный узел для него обычный (фильтра по `archived_at` нет), но мягко
+/// удалённый — нет, а линтеру нужен ответ «существует» без побочных смыслов. И главное: этому
+/// ответу не нужен узел, только «да» или «нет», поэтому он не тянет всю строку с
+/// объединениями.
+///
+/// Адрес без дефиса, с неизвестным ключом или с путём не из цифр считается несуществующим:
+/// вызывающий уже отсеял то, что адресом не является, а всё остальное — битая ссылка.
+pub fn address_exists(conn: &Connection, dot: &str) -> Result<bool> {
+    let Some((key, path)) = dot.split_once('-') else {
+        return Ok(false);
+    };
+    if key.is_empty() || path.is_empty() {
+        return Ok(false);
+    }
+    let found: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM nodes n JOIN projects p ON p.id = n.project_id
+          WHERE p.key = ?1 AND n.path = ?2 AND n.deleted_at IS NULL",
+        params![key, path],
+        |row| row.get(0),
+    )?;
+    Ok(found > 0)
+}
+
 /// Разрешает ссылку, включая мягко удалённые узлы (для `restore`).
 fn resolve_any(conn: &Connection, project: &Project, reference: &str) -> Result<Node> {
     // Ключ в ссылке важнее контекста и здесь: восстановить узел чужого проекта по адресу

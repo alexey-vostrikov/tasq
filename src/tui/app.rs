@@ -560,9 +560,12 @@ impl App {
                 // Разметка проверяется ДО записи, но не запрещает её: замечание — предупреждение с
                 // подтверждением. Текст задачи — содержимое, а не конфигурация, и ронять сохранение
                 // значило бы вынуждать обходить линтер.
-                // `conn` здесь уже ссылка: лишнее `&` клиппи считает лишним заимствованием.
-                let exists = |dot: &str| crate::node::resolve(conn, project, dot).is_ok();
-                let findings = crate::lint::lint(&text, Some(&exists));
+                // Ключи проектов нужны, чтобы имена стандартов в тексте не считались адресами,
+                // а `address_exists` ищет по всей базе, не только в текущем проекте.
+                let keys = crate::project::keys(conn).unwrap_or_default();
+                let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                let exists = |dot: &str| crate::node::address_exists(conn, dot).unwrap_or(false);
+                let findings = crate::lint::lint(&text, &key_refs, Some(&exists));
                 if !findings.is_empty() {
                     // Курсор встаёт на первое замечание сразу: если человек откажется сохранять,
                     // он окажется там, где править.

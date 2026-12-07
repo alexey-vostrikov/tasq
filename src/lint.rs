@@ -30,7 +30,7 @@ pub struct Finding {
 ///
 /// Пустой список — текст чист. Проверка идёт построчно и без regex: правила простые, а лишняя
 /// зависимость в ядре стоит дороже, чем сорок строк разбора.
-pub fn lint(text: &str, exists: Option<&dyn Fn(&str) -> bool>) -> Vec<Finding> {
+pub fn lint(text: &str, keys: &[&str], exists: Option<&dyn Fn(&str) -> bool>) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut fence: Option<(usize, bool)> = None;
     let mut previous_heading: Option<usize> = None;
@@ -123,6 +123,14 @@ pub fn lint(text: &str, exists: Option<&dyn Fn(&str) -> bool>) -> Vec<Finding> {
 
         if let Some(exists) = exists {
             for reference in addresses(line) {
+                // Своим считается только адрес проекта ЭТОЙ базы: `UTF-16`, `SHA-1` и `AES-256`
+                // устроены так же, но узлами не являются ни в каком проекте.
+                if !keys
+                    .iter()
+                    .any(|key| reference.starts_with(&format!("{key}-")))
+                {
+                    continue;
+                }
                 if !exists(&reference) {
                     findings.push(Finding {
                         line: number,
@@ -189,7 +197,11 @@ fn addresses(line: &str) -> Vec<String> {
             end += 1;
         }
         let path: String = bytes[after_dash..end].iter().collect();
-        if path.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+        // `ZSTD-1.1..1.6` — это диапазон, а не адрес: две точки подряд значат «с первого по
+        // шестой», и узла с таким путём не бывает ни в каком проекте.
+        let range = path.contains("..");
+        if !range
+            && path.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
             && path.starts_with(|ch: char| ch.is_ascii_digit())
         {
             out.push(format!("{key}-{}", path.trim_end_matches('.')));
@@ -203,8 +215,11 @@ fn addresses(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Ключи проектов для проверок: адреса остальных ключей линтер не трогает.
+    const KEYS: &[&str] = &["RRL"];
+
     fn rules(text: &str) -> Vec<&'static str> {
-        lint(text, None).into_iter().map(|f| f.rule).collect()
+        lint(text, KEYS, None).into_iter().map(|f| f.rule).collect()
     }
 
     #[test]
@@ -222,13 +237,13 @@ mod tests {
         assert!(
             !rules(text).contains(&"table-columns"),
             "{:?}",
-            lint(text, None)
+            lint(text, KEYS, None)
         );
     }
 
     #[test]
     fn an_unclosed_fence_is_named_at_its_opening_line() {
-        let findings = lint("текст\n```\nкод без конца\n", None);
+        let findings = lint("текст\n```\nкод без конца\n", KEYS, None);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "unclosed-fence");
         assert_eq!(
@@ -239,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_table_row_with_another_column_count_is_named() {
-        let findings = lint("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", None);
+        let findings = lint("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", KEYS, None);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "table-columns");
         assert_eq!(findings[0].line, 3);
@@ -249,7 +264,7 @@ mod tests {
     #[test]
     fn a_heading_that_skips_a_level_is_named() {
         // Код возврата и `нет в базе` — не правила, а факты: лишних замечаний быть не должно.
-        let findings = lint("# один\n\n### три\n", None);
+        let findings = lint("# один\n\n### три\n", KEYS, None);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "heading-jump");
         assert_eq!(findings[0].line, 3);
@@ -257,14 +272,14 @@ mod tests {
 
     #[test]
     fn a_lone_backtick_is_named() {
-        let findings = lint("тут `код без пары\n", None);
+        let findings = lint("тут `код без пары\n", KEYS, None);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "odd-backticks");
     }
 
     #[test]
     fn trailing_space_is_named() {
-        let findings = lint("строка с хвостом \nчистая\n", None);
+        let findings = lint("строка с хвостом \nчистая\n", KEYS, None);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "trailing-space");
         assert_eq!(findings[0].line, 1);
@@ -274,10 +289,24 @@ mod tests {
     #[test]
     fn a_reference_to_a_missing_node_is_named() {
         let exists = |dot: &str| dot == "RRL-1.2";
-        let findings = lint("см. RRL-1.2 и RRL-1.3 и RRL-9.9.9", Some(&exists));
+        let findings = lint("см. RRL-1.2 и RRL-1.3 и RRL-9.9.9", KEYS, Some(&exists));
         assert_eq!(findings.len(), 2, "{findings:?}");
         assert!(findings[0].message.contains("RRL-1.3"));
         assert!(findings[1].message.contains("RRL-9.9.9"));
+    }
+
+    /// Имя стандарта — не адрес: `UTF-16`, `SHA-1` и `AES-256` устроены как адрес, но узлами не
+    /// являются. Правило, которое этого не знает, ругается на половину базы.
+    #[test]
+    fn names_of_standards_are_not_addresses() {
+        let exists = |_dot: &str| false;
+        let findings = lint("сравни UTF-16 и SHA-1 с AES-256", KEYS, Some(&exists));
+        assert!(findings.is_empty(), "{findings:?}");
+
+        // Адрес своего проекта при том же условии — замечание.
+        let findings = lint("см. RRL-1.1", KEYS, Some(&exists));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule, "dangling-reference");
     }
 
     /// Отрицательный прогон разбора адресов: чужие проекты, даты и версии адресами не считаются.
@@ -285,6 +314,8 @@ mod tests {
     fn addresses_are_recognised_narrowly() {
         assert_eq!(addresses("см. RRL-1.2."), vec!["RRL-1.2".to_string()]);
         assert_eq!(addresses("версия 2024-1 и 3-5"), Vec::<String>::new());
+        // Диапазон — не адрес: «ZSTD-1.1..1.6» значит «с 1.1 по 1.6».
+        assert_eq!(addresses("правила ZSTD-1.1..1.6"), Vec::<String>::new());
         assert_eq!(addresses("ПТФ-4 по-русски"), Vec::<String>::new());
         // Верхний узел без точки — тоже адрес: «RRL-4» это эпик, и ссылка на него законна.
         assert_eq!(
@@ -296,7 +327,7 @@ mod tests {
     /// Замечания идут по порядку строк: экран показывает первое, и оно должно быть самым ранним.
     #[test]
     fn findings_keep_the_order_of_the_text() {
-        let findings = lint("| a | b |\n|---|---|\n| 1 |\n\nтут `палка\n", None);
+        let findings = lint("| a | b |\n|---|---|\n| 1 |\n\nтут `палка\n", KEYS, None);
         let lines: Vec<usize> = findings.iter().map(|f| f.line).collect();
         assert_eq!(lines, vec![3, 5], "{findings:?}");
     }

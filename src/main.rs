@@ -2674,8 +2674,11 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 }
             };
             // Ссылки проверяются по базе: адрес, которого нет, — это опечатка, а не стиль.
-            let exists = |dot: &str| node::resolve(&conn, &project, dot).is_ok();
-            let findings = lint::lint(&body, Some(&exists));
+            // Ключи проектов передаются линтеру, чтобы `UTF-16` в тексте не считалось ссылкой.
+            let keys = project::keys(&conn)?;
+            let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+            let exists = |dot: &str| node::address_exists(&conn, dot).unwrap_or(false);
+            let findings = lint::lint(&body, &key_refs, Some(&exists));
             if cli.json {
                 print_json(&serde_json::json!({
                     "findings": findings,
