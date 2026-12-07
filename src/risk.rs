@@ -398,3 +398,210 @@ fn unestimated_open_work(conn: &Connection, project: &Project) -> Result<(Vec<Fi
 fn day_of(stamp: &str) -> &str {
     stamp.split('T').next().unwrap_or(stamp)
 }
+
+/// Окно замера пропускной способности по умолчанию, дней.
+pub const DEFAULT_WINDOW_DAYS: i64 = 30;
+
+/// Веха: корневой эпик со сроком. Дата одна на веху, а не по одной на каждую задачу.
+///
+/// Почему так. `due_date` не ставится на задачи: 0 из 499 узлов при том, что вход есть с трёх
+/// сторон. Агент, которого заставляют ставить дату задаче, пишет «сегодня плюс один», и риск
+/// врёт красиво. Дата нужна там, где у неё есть смысл — у вехи; в RRL таких эпиков девять,
+/// в ZSTD четыре, то есть шесть дат на проект вместо трёхсот.
+#[derive(Debug, Clone, Serialize)]
+pub struct Milestone {
+    pub dot_id: String,
+    pub title: String,
+    pub due_date: String,
+    /// Дней до срока; отрицательное — просрочено.
+    pub days_left: i64,
+    /// Открытых узлов в вехе: знаменатель, без которого «мало часов» ничего не значит.
+    pub open_nodes: usize,
+    /// Остаток часов по листьям; `None` — ни один открытый лист не оценён.
+    pub open_hours: Option<f64>,
+    /// Доля открытых листьев без оценки. Пока она велика, прогноз — враньё, и он это говорит.
+    pub unestimated_share: Option<f64>,
+    /// Фактическая пропускная способность: часы закрытого в день за окно.
+    pub throughput_hours_per_day: Option<f64>,
+    /// Сколько узлов закрывалось в день за окно: работает и без оценок.
+    pub throughput_nodes_per_day: Option<f64>,
+    pub window_days: i64,
+    /// Прогноз даты окончания. `None` — считать не из чего, причина в `why_no_forecast`.
+    pub forecast_day: Option<String>,
+    /// Насколько прогноз позже срока, дней.
+    pub days_late: Option<i64>,
+    /// Почему прогноза нет — словами, а не пустым полем.
+    pub why_no_forecast: Option<String>,
+}
+
+/// Вехи проекта: корневые эпики со сроком и прогноз по каждой.
+///
+/// Пропускная способность считается по проекту, а не по вехе: внутри одной вехи закрытий за
+/// месяц может быть два, и «скорость» из двух точек — это шум, выданный за измерение.
+pub fn milestones(
+    conn: &Connection,
+    project: &Project,
+    window_days: i64,
+) -> Result<Vec<Milestone>> {
+    if window_days <= 0 {
+        return Err(crate::error::Error::InvalidValue {
+            field: "window-days".to_string(),
+            value: format!("{window_days} (expected 1 or more)"),
+        });
+    }
+    let now = OffsetDateTime::now_utc();
+    let today = now.date();
+    let since = iso_at(now - Duration::days(window_days));
+
+    // Пропускная способность проекта за окно. Часы берутся по ЛИСТЬЯМ: у контейнера оценка
+    // производная (§12.1), и посчитать его же ещё раз значило бы удвоить работу поддерева.
+    let (closed_hours, closed_nodes): (f64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM nodes c WHERE c.parent_id = n.id AND c.deleted_at IS NULL)
+                 THEN COALESCE(n.estimated_hours, 0) ELSE 0 END), 0),
+                COUNT(*)
+         FROM nodes n
+         WHERE n.project_id = ?1 AND n.deleted_at IS NULL
+           AND n.id IN (SELECT h.node_id FROM node_status_history h
+                         WHERE h.to_status = 'done' AND h.at >= ?2)",
+        params![project.id, since],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let window = window_days as f64;
+    let hours_per_day = if closed_hours > 0.0 {
+        Some(closed_hours / window)
+    } else {
+        None
+    };
+    let nodes_per_day = if closed_nodes > 0 {
+        Some(closed_nodes as f64 / window)
+    } else {
+        None
+    };
+
+    let mut stmt = conn.prepare(&format!(
+        "SELECT e.id, e.path, e.title, e.due_date
+         FROM v_node_effective e
+         WHERE e.project_id = ?1 AND e.deleted_at IS NULL AND e.archived_at IS NULL
+           AND e.depth = 1 AND e.due_date IS NOT NULL
+           AND {}
+         ORDER BY e.due_date, e.path",
+        crate::status::not_terminal_sql("e.effective_status")
+    ))?;
+    let rows = stmt.query_map(params![project.id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, path, title, due_date) = row?;
+        let Some(due) = crate::burnup::parse_day(&due_date) else {
+            continue;
+        };
+
+        // Открытые листья вехи: работа, которую ещё делать. Контейнеры не считаются — их часы
+        // это сумма детей, и посчитать их отдельно значило бы удвоить остаток.
+        let open: (i64, f64, i64) = conn.query_row(
+            &format!(
+                "WITH RECURSIVE sub(node_id, steps) AS (
+                   SELECT id, 0 FROM nodes WHERE id = ?1
+                   UNION ALL
+                   SELECT n.id, s.steps + 1 FROM sub s JOIN nodes n ON n.parent_id = s.node_id
+                   WHERE s.steps < {}
+                 )
+                 SELECT COUNT(*),
+                        COALESCE(SUM(COALESCE(n.estimated_hours, 0)), 0),
+                        COALESCE(SUM(CASE WHEN n.estimated_hours IS NULL THEN 1 ELSE 0 END), 0)
+                 FROM sub s
+                 JOIN v_node_effective n ON n.id = s.node_id
+                 WHERE n.deleted_at IS NULL AND n.archived_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM nodes c
+                                    WHERE c.parent_id = n.id AND c.deleted_at IS NULL)
+                   AND {}",
+                crate::node::MAX_DEPTH,
+                crate::status::not_terminal_sql("n.effective_status")
+            ),
+            params![id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        let (open_nodes, open_hours, unestimated) = open;
+        let open_nodes = open_nodes as usize;
+        // Ноль часов при непустом остатке значит «не оценено», а не «делать нечего»: различать
+        // эти два случая обязательно, иначе пустая веха выглядела бы готовой.
+        let open_hours = if open_nodes == 0 {
+            Some(0.0)
+        } else if unestimated as usize == open_nodes {
+            None
+        } else {
+            Some(open_hours)
+        };
+        let unestimated_share = if open_nodes == 0 {
+            None
+        } else {
+            Some(unestimated as f64 / open_nodes as f64)
+        };
+
+        let days_left = (due - today).whole_days();
+        let (forecast_day, days_late, why) = match (open_hours, hours_per_day) {
+            (None, _) => (
+                None,
+                None,
+                Some(
+                    "no open leaf in this milestone has an estimate: hours cannot be forecast, \
+                     set them with `tasq set <ref> --estimate N`"
+                        .to_string(),
+                ),
+            ),
+            (Some(0.0), _) => (
+                None,
+                None,
+                Some("nothing is open: the milestone is done".to_string()),
+            ),
+            (Some(_), None) => (
+                None,
+                None,
+                Some(format!(
+                    "no work closed in the last {window_days} day(s) with an estimate: throughput \
+                     is unmeasured"
+                )),
+            ),
+            (Some(remaining), Some(rate)) => {
+                let days_needed = (remaining / rate).ceil() as i64;
+                let finish = today + Duration::days(days_needed.max(0));
+                (
+                    Some(finish.to_string()),
+                    Some((finish - due).whole_days()),
+                    None,
+                )
+            }
+        };
+
+        out.push(Milestone {
+            dot_id: project.dot_id(&path),
+            title,
+            due_date,
+            days_left,
+            open_nodes,
+            open_hours,
+            unestimated_share,
+            throughput_hours_per_day: hours_per_day.map(|rate| (rate * 100.0).round() / 100.0),
+            throughput_nodes_per_day: nodes_per_day.map(|rate| (rate * 100.0).round() / 100.0),
+            window_days,
+            forecast_day,
+            days_late,
+            why_no_forecast: why,
+        });
+    }
+    Ok(out)
+}

@@ -1168,6 +1168,11 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                             &project,
                             crate::risk::DEFAULT_STALE_DAYS,
                         )?,
+                        "milestones": crate::risk::milestones(
+                            &ctx.conn,
+                            &project,
+                            crate::risk::DEFAULT_WINDOW_DAYS,
+                        )?,
                     }));
                 }
                 return Ok(text(&sections));
@@ -1187,6 +1192,11 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                     &ctx.conn,
                     &project,
                     crate::risk::DEFAULT_STALE_DAYS,
+                )?,
+                "milestones": crate::risk::milestones(
+                    &ctx.conn,
+                    &project,
+                    crate::risk::DEFAULT_WINDOW_DAYS,
                 )?,
             })))
         }

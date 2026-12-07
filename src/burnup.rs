@@ -130,7 +130,7 @@ fn today(conn: &Connection) -> Result<Date> {
     })
 }
 
-fn parse_day(value: &str) -> Option<Date> {
+pub(crate) fn parse_day(value: &str) -> Option<Date> {
     Date::parse(value, &time::format_description::well_known::Iso8601::DATE).ok()
 }
 

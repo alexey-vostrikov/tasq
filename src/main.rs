@@ -3547,6 +3547,11 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             // Вторая половина отчёта — признаки, которым дата не нужна. Считаются всегда: отчёт,
             // который молчит, пока не завели срок, бесполезен именно на проектах без сроков.
             let stalled = tasq::risk::without_dates(&conn, &project, *stale_days)?;
+            // Вехи: корневой эпик со сроком и прогноз по остатку оценок и фактической
+            // пропускной способности. Отдельным блоком от просрочки: здесь сравнивается
+            // «успеем ли», а не «сколько прошло от срока».
+            let milestones =
+                tasq::risk::milestones(&conn, &project, tasq::risk::DEFAULT_WINDOW_DAYS)?;
             if cli.json {
                 // Объект, а не массив: пустой массив читается и как «всё в срок», и как «проверять
                 // было нечего», и различить их снаружи невозможно. `checked` называет это прямо.
@@ -3556,6 +3561,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     "total": deadlines.total,
                     "at_risk": risky,
                     "without_dates": stalled,
+                    "milestones": milestones,
                 }));
                 return Ok(ExitCode::SUCCESS);
             }
@@ -3631,6 +3637,60 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                         println!(
                             "    {:<14} {} — {}",
                             finding.dot_id, finding.title, finding.detail
+                        );
+                    }
+                }
+            }
+
+            // Вехи: дата у корневого эпика и прогноз по остатку оценок. Пропускная способность
+            // берётся по проекту за окно: внутри одной вехи закрытий за месяц может быть два, и
+            // «скорость» из двух точек — шум, выданный за измерение.
+            if milestones.is_empty() {
+                println!(
+                    "milestones: none — no root epic in this project has a due date; \
+                     put one on the milestone, not on every task"
+                );
+            } else {
+                println!("milestones ({}):", milestones.len());
+                for milestone in &milestones {
+                    let left = if milestone.days_left < 0 {
+                        format!("{}d overdue", -milestone.days_left)
+                    } else {
+                        format!("{}d left", milestone.days_left)
+                    };
+                    println!(
+                        "  {:<14} {:<12} open {} node(s)  {}  {}",
+                        milestone.dot_id,
+                        left,
+                        milestone.open_nodes,
+                        milestone.due_date,
+                        milestone.title
+                    );
+                    match (&milestone.forecast_day, milestone.days_late) {
+                        (Some(day), Some(late)) if late > 0 => println!(
+                            "                 forecast {day}: {} day(s) late at {:.1}h/day",
+                            late,
+                            milestone.throughput_hours_per_day.unwrap_or(0.0)
+                        ),
+                        (Some(day), Some(_)) => println!(
+                            "                 forecast {day}: on time at {:.1}h/day",
+                            milestone.throughput_hours_per_day.unwrap_or(0.0)
+                        ),
+                        _ => println!(
+                            "                 forecast: none — {}",
+                            milestone
+                                .why_no_forecast
+                                .as_deref()
+                                .unwrap_or("no reason recorded")
+                        ),
+                    }
+                    if let Some(share) = milestone.unestimated_share
+                        && share > 0.0
+                    {
+                        println!(
+                            "                 {:.0}% of the open work has no estimate: the forecast \
+                             is only as good as that",
+                            share * 100.0
                         );
                     }
                 }
