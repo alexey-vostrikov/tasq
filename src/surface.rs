@@ -1610,7 +1610,12 @@ pub const OPERATIONS: &[Operation] = &[
                 cli: CliName::Same,
             },
         ],
-        cli_only: &[],
+        cli_only: &[(
+            // Имя — с провода и в форме MCP (`-` → `_`), как его и сравнивает сторож поверхностей.
+            "stale_days",
+            "окно застоя задаёт человек: агенту хватает семи дней по умолчанию, а лишний \
+             аргумент стоит токенов в профиле core, где запас три токена",
+        )],
         read_only: true,
         destructive: false,
         idempotent: true,

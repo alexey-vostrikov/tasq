@@ -95,12 +95,14 @@ fn with_deadlines_and_no_lag_the_report_confirms_after_checking() {
 
     let (code, stdout, stderr) = run(&dir, &["risk"]);
     assert_eq!(code, 0, "{stderr}");
+    // Формулировка сменилась, когда отчёт разделился на две группы проверок (срок и признаки без
+    // дат): теперь он называет и то, сколько узлов со сроком, и то, что за ними проверили.
     assert!(
-        stdout.contains("checked 1 node(s) with a due date"),
+        stdout.contains("none of 1 dated node(s), 1 live in the project"),
         "ответ обязан назвать, сколько проверено: {stdout}"
     );
     assert!(
-        stdout.contains("none is behind schedule"),
+        stdout.contains("behind due date"),
         "чистая проверка говорит об этом прямо: {stdout}"
     );
 

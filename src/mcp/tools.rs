@@ -1161,6 +1161,13 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                         "leases": lease::holdings(&ctx.conn, &project)?,
                         "next": edge::next_candidates(&ctx.conn, &project, 3)?,
                         "at_risk": crate::burnup::at_risk(&ctx.conn, &project, 0.2)?,
+                        // Признаки без дат — рядом, а не вместо: у них другой знаменатель, и
+                        // «срок прошёл» с «работа стоит» в одной цифре не различить.
+                        "without_dates": crate::risk::without_dates(
+                            &ctx.conn,
+                            &project,
+                            crate::risk::DEFAULT_STALE_DAYS,
+                        )?,
                     }));
                 }
                 return Ok(text(&sections));
@@ -1176,6 +1183,11 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
                 "leases": live,
                 "next": next,
                 "at_risk": risky,
+                "without_dates": crate::risk::without_dates(
+                    &ctx.conn,
+                    &project,
+                    crate::risk::DEFAULT_STALE_DAYS,
+                )?,
             })))
         }
         "tasq_burnup" => {
@@ -1210,11 +1222,17 @@ fn dispatch(ctx: &mut Context, name: &str, args: &Value) -> Result<Value> {
             // `checked` обязателен: без него пустой `at_risk` читается агентом как «всё в срок»,
             // хотя причиной может быть отсутствие сроков вовсе. Та же ложная зелень, что была в CLI.
             let deadlines = crate::burnup::deadlines(&ctx.conn, &project)?;
+            // Признаки без дат считаются всегда и отдельным ключом: у них другой знаменатель, и
+            // сложить их с просрочкой значило бы потерять разницу между «срок прошёл» и «работа
+            // стоит».
+            let stalled =
+                crate::risk::without_dates(&ctx.conn, &project, crate::risk::DEFAULT_STALE_DAYS)?;
             Ok(text(&serde_json::json!({
                 "checked": deadlines.checked(),
                 "dated": deadlines.dated,
                 "total": deadlines.total,
                 "at_risk": risky,
+                "without_dates": stalled,
             })))
         }
 

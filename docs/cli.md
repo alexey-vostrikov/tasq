@@ -634,7 +634,7 @@ tasq burnup [ОПЦИИ]
 
 ## `risk`
 
-Nodes that fall behind their own due date
+Nodes at risk: behind their own due date, and stalled without any date at all
 
 ```
 tasq risk [ОПЦИИ]
@@ -643,6 +643,7 @@ tasq risk [ОПЦИИ]
 | флаг | значение | по умолчанию | описание |
 | --- | --- | --- | --- |
 | `--threshold` | `THRESHOLD` | `0.2` | Allowed lag between elapsed time and completed work, 0..1 |
+| `--stale-days` | `STALE_DAYS` | `7` | Days without a status change, a comment or an edit before a node counts as stalled |
 
 ## `export`
 

@@ -29,6 +29,7 @@ pub mod overview;
 pub mod project;
 pub mod refs;
 pub mod resource;
+pub mod risk;
 pub mod runtime;
 pub mod session;
 pub mod status;

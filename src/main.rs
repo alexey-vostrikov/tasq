@@ -525,11 +525,14 @@ enum Command {
         #[arg(long, default_value_t = 70)]
         width: usize,
     },
-    /// Nodes that fall behind their own due date
+    /// Nodes at risk: behind their own due date, and stalled without any date at all
     Risk {
         /// Allowed lag between elapsed time and completed work, 0..1
         #[arg(long, default_value_t = 0.2)]
         threshold: f64,
+        /// Days without a status change, a comment or an edit before a node counts as stalled
+        #[arg(long, default_value_t = tasq::risk::DEFAULT_STALE_DAYS, allow_hyphen_values = true)]
+        stale_days: i64,
     },
     /// Export the project as JSON with a checksum
     Export {
@@ -3528,7 +3531,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
 
-        Command::Risk { threshold } => {
+        Command::Risk {
+            threshold,
+            stale_days,
+        } => {
             if !(0.0..=1.0).contains(threshold) {
                 return Err(Error::InvalidValue {
                     field: "threshold".to_string(),
@@ -3538,6 +3544,9 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             let (conn, project) = open_reading(cli.db.as_deref(), cli.project.as_deref())?;
             let risky = burnup::at_risk(&conn, &project, *threshold)?;
             let deadlines = burnup::deadlines(&conn, &project)?;
+            // Вторая половина отчёта — признаки, которым дата не нужна. Считаются всегда: отчёт,
+            // который молчит, пока не завели срок, бесполезен именно на проектах без сроков.
+            let stalled = tasq::risk::without_dates(&conn, &project, *stale_days)?;
             if cli.json {
                 // Объект, а не массив: пустой массив читается и как «всё в срок», и как «проверять
                 // было нечего», и различить их снаружи невозможно. `checked` называет это прямо.
@@ -3546,14 +3555,17 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     "dated": deadlines.dated,
                     "total": deadlines.total,
                     "at_risk": risky,
+                    "without_dates": stalled,
                 }));
                 return Ok(ExitCode::SUCCESS);
             }
+
+            // Просрочка — отдельным блоком: «срок прошёл» и «работа стоит» — разные основания,
+            // и сводить их в один список значило бы потерять разницу в одной цифре.
             if risky.is_empty() {
                 if deadlines.checked() {
                     println!(
-                        "checked {} node(s) with a due date, {} live in the project: none is behind \
-                         schedule",
+                        "behind due date: none of {} dated node(s), {} live in the project",
                         deadlines.dated, deadlines.total
                     );
                 } else {
@@ -3561,8 +3573,8 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     // проверять. Формулировка «no node is behind» на пустых сроках была ложной
                     // зелёнью: она читается как подтверждение, ничего не подтверждая.
                     println!(
-                        "nothing was checked: no live node in this project has a due date \
-                         (0 of {})",
+                        "behind due date: nothing was checked — no live node in this project has a \
+                         due date (0 of {})",
                         deadlines.total
                     );
                     println!(
@@ -3570,23 +3582,58 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                          from a template that carries deadlines"
                     );
                 }
-                return Ok(ExitCode::SUCCESS);
+            } else {
+                println!("behind due date ({}):", risky.len());
+                for node in &risky {
+                    let left = if node.days_left < 0 {
+                        format!("{}d overdue", -node.days_left)
+                    } else {
+                        format!("{}d left", node.days_left)
+                    };
+                    println!(
+                        "  {:<14} {:<10} done {:>3.0}% elapsed {:>3.0}% gap {:>3.0}%  {}",
+                        node.dot_id,
+                        left,
+                        node.done * 100.0,
+                        node.elapsed * 100.0,
+                        node.gap * 100.0,
+                        node.title
+                    );
+                }
             }
-            for node in &risky {
-                let left = if node.days_left < 0 {
-                    format!("{}d overdue", -node.days_left)
-                } else {
-                    format!("{}d left", node.days_left)
-                };
+
+            // Проверки без дат: каждая названа, и у каждой — сколько смотрели. Ноль без
+            // знаменателя читается как «не смотрели», и именно так отчёт и понимали.
+            if stalled.is_empty() {
                 println!(
-                    "{:<14} {:<10} done {:>3.0}% elapsed {:>3.0}% gap {:>3.0}%  {}",
-                    node.dot_id,
-                    left,
-                    node.done * 100.0,
-                    node.elapsed * 100.0,
-                    node.gap * 100.0,
-                    node.title
+                    "without dates: nothing found in {} live node(s), {} check(s) ran \
+                     (stale after {} days)",
+                    stalled.nodes,
+                    stalled.checks.len(),
+                    stalled.stale_days
                 );
+            } else {
+                println!("without dates ({}):", stalled.findings.len());
+                for check in &stalled.checks {
+                    if check.found == 0 {
+                        println!(
+                            "  {:<18} none of {} node(s) examined",
+                            check.check, check.looked_at
+                        );
+                        continue;
+                    }
+                    println!("  {} ({}):", check.check, check.found);
+                    for finding in stalled
+                        .findings
+                        .iter()
+                        .filter(|finding| finding.check == check.check)
+                    {
+                        println!(
+                            "    {:<14} {} — {}",
+                            finding.dot_id, finding.title, finding.detail
+                        );
+                    }
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
