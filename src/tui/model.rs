@@ -240,6 +240,8 @@ pub enum Intent {
     TemplatesOpen,
     /// В журнале — отбор по узлу под курсором доски, вкл/выкл.
     LogFilterNode,
+    /// Взять ресурс на своей живой аренде: форма с одним полем (`tasq reserve`).
+    ReserveOpen,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
     ///
     /// Панель — не доска: у неё нет курсора, и двигать там нечего. Поэтому прокручивается само
@@ -518,6 +520,10 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // вслепую из CLI. `m` занято комментарием, `M` — свободна, но перенос это
                 // действие, а не вид, и строчная читается как «перенести».
                 K::Char('p') => Some(I::MoveNode),
+                // `t` — взять ресурс (take). Форма, а не клавиша панели: панель держателей
+                // показывает ЧУЖОЕ, и брать ресурс одним нажатием там — та же опасность, что
+                // отпускать чужую аренду.
+                K::Char('t') => Some(I::ReserveOpen),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -940,6 +946,7 @@ impl State {
             I::OverviewOpen => O::Act(I::OverviewOpen),
             I::TemplatesOpen => O::Act(I::TemplatesOpen),
             I::LogFilterNode => O::Act(I::LogFilterNode),
+            I::ReserveOpen => O::Act(I::ReserveOpen),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
             // Прокрутку двигает приложение: предел и шаг знает кадр, а модель состояния кадра не
@@ -1357,6 +1364,16 @@ mod tests {
         assert_eq!(intent(Mode::Log, K::Char('f')), Some(I::LogFilterNode));
         assert_eq!(intent(Mode::Overview, K::Char('j')), None);
         assert_eq!(intent(Mode::Overview, K::Esc), Some(I::Back));
+    }
+
+    /// `t` в карточке берёт ресурс, и это не `T` (тема) и не `p` (перенос).
+    #[test]
+    fn t_reserves_in_the_card_and_does_not_take_a_board_key() {
+        assert_eq!(intent(Mode::Node, K::Char('t')), Some(I::ReserveOpen));
+        assert_eq!(intent(Mode::Board, K::Char('T')), Some(I::NextTheme));
+        assert_eq!(intent(Mode::Node, K::Char('p')), Some(I::MoveNode));
+        // На доске `t` свободна: там нет узла, на чьей аренде брать ресурс.
+        assert_eq!(intent(Mode::Board, K::Char('t')), None);
     }
 
     /// `P` открывает каталог шаблонов, `p` в карточке переносит узел — разные дела.

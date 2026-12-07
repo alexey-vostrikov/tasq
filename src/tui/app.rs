@@ -230,6 +230,11 @@ pub struct App {
     /// Снимается ДО формы: в форме курсор уже принадлежит полям, и узел, под которым развернут
     /// шаблон, иначе пришлось бы восстанавливать после закрытия формы.
     pub template_parent: Option<String>,
+    /// Форма открыта ради резерва ресурса, а не ради узла.
+    ///
+    /// Токен аренды снимается в момент открытия формы: к моменту отправки курсор может уже
+    /// стоять на другом узле, а ресурс берётся на ТОЙ аренде, с которой человек начал.
+    pub reserving: Option<String>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -335,6 +340,7 @@ impl App {
             template_row: 0,
             template: None,
             template_parent: None,
+            reserving: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -1981,6 +1987,21 @@ impl App {
         // Форма шаблона: поля — имена переменных, отправка разворачивает дерево, а не создаёт
         // узел. Проверка стоит первой: иначе поля «название» просто не нашлись бы, и форма
         // молча создала бы пустой узел.
+        if self.state.mode == Mode::Form && self.reserving.is_some() {
+            let raw = self.field("ресурс").unwrap_or_default().to_string();
+            let token = self.reserving.clone().unwrap_or_default();
+            // Разбор — библиотечный: экран не заводит своего списка видов ресурса.
+            let resource = crate::resource::Resource::parse_spec(&raw);
+            let taken = crate::lease::reserve(conn, project, &token, &[resource])?;
+            self.reserving = None;
+            self.state.fields.clear();
+            self.state.editing = None;
+            self.state.mode = Mode::Node;
+            // Адреса взятых ресурсов — данные, а `submit` возвращает `&'static str`: строка
+            // состояния ставится здесь, чтобы не течь памятью ради одного сообщения.
+            self.say(format!("взято: {}", taken.join(", ")));
+            return Ok("");
+        }
         if self.state.mode == Mode::Form && self.template.is_some() {
             let note = self.apply_template(conn, project)?;
             self.template = None;
@@ -2281,6 +2302,9 @@ impl App {
             self.link_from = None;
             self.move_to = None;
             self.move_preview = None;
+            // И форма резерва: `Esc` из неё — «передумал», и токен, оставленный в памяти,
+            // заставил бы следующую форму узла уйти в резерв вместо создания.
+            self.reserving = None;
             self.state.search_purpose = model::SearchPurpose::Open;
         }
         // Взвод «x» снимается любым намерением, кроме цифры: клавиша, нажатая минуту назад, не
@@ -2542,6 +2566,31 @@ impl App {
                 self.overview = Some(summary);
                 self.state.back_to = Some(Mode::Board);
                 self.state.mode = Mode::Overview;
+                return Outcome::Redraw;
+            }
+            Intent::ReserveOpen => {
+                // Отказ приходит ДО формы, а не после ввода: человек, у которого нет аренды на
+                // этот узел, не должен узнать об этом, уже набрав путь к ресурсу.
+                let reference = self.selected().map(|row| row.dot_id.clone());
+                let Some(reference) = reference else {
+                    self.fail("курсор не на узле: ресурс берётся на аренде узла");
+                    return Outcome::Redraw;
+                };
+                let Some(token) = self.tokens.get(&reference).cloned() else {
+                    self.fail(format!(
+                        "{reference}: аренда не ваша — c берёт её, потом t отдаёт ресурс"
+                    ));
+                    return Outcome::Redraw;
+                };
+                self.reserving = Some(token);
+                self.state.fields = vec![model::Field {
+                    label: "ресурс".to_string(),
+                    value: String::new(),
+                }];
+                self.state.field = 0;
+                self.state.editing = None;
+                self.state.mode = Mode::Form;
+                self.state.back_to = Some(Mode::Node);
                 return Outcome::Redraw;
             }
             Intent::TemplatesOpen => {

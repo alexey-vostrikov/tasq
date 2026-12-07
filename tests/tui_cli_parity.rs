@@ -596,6 +596,96 @@ fn applying_a_template_from_the_screen_matches_the_cli() {
     assert_eq!(created, 0, "отказ всё-таки создал узлы");
 }
 
+/// Ресурс, взятый с экрана, виден в `tasq holders` и совпадает с CLI.
+///
+/// Проверяется не вызов библиотеки, а состояние базы после экранного действия: `t` мог бы
+/// открыть форму, записать что-то в память и не позвать `lease::reserve` — и экранный тест
+/// внутри `App` этого не увидел бы, потому что сравнивал бы себя с собой.
+#[test]
+fn reserving_from_the_card_matches_the_cli() {
+    let screen_dir = temp_dir("reserve-screen");
+    let cli_dir = temp_dir("reserve-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    // Экран: взять аренду узла и ресурс через форму.
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    assert!(app.select_by_id("PAR-1"), "курсор не встал");
+    app.perform(&mut conn, &project, Intent::Claim);
+    app.perform(&mut conn, &project, Intent::ReserveOpen);
+    assert_eq!(app.state.mode, Mode::Form, "форма резерва не открылась");
+    assert_eq!(
+        app.state.fields.len(),
+        1,
+        "у формы резерва одно поле — ресурс"
+    );
+    app.state.fields[0].value = "path:src/api".to_string();
+    app.perform(&mut conn, &project, Intent::SubmitForm);
+    assert_eq!(app.state.mode, Mode::Node, "экран не вернулся в карточку");
+
+    // CLI — на своей базе, тем же порядком и с тем же значением.
+    let (code, stdout, stderr) = run(
+        &cli_dir,
+        &[
+            "claim",
+            "PAR-1",
+            "--holder",
+            "agent-cli",
+            "--ttl",
+            "3600",
+            "--json",
+        ],
+    );
+    assert_eq!(code, 0, "CLI отказал на аренде: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let token = value["token"].as_str().expect("токен аренды").to_string();
+    let (code, _stdout, stderr) = run(&cli_dir, &["reserve", &token, "--path", "src/api"]);
+    assert_eq!(code, 0, "CLI отказал на резерве: {stderr}");
+
+    let resources = |dir: &Path| -> Vec<String> {
+        let db = dir.join(".tasq").join("tasq.db");
+        let conn = tasq::db::open(&db).expect("open");
+        let project = tasq::project::first_project(&conn).expect("project");
+        let mut all: Vec<String> = tasq::lease::holdings(&conn, &project)
+            .expect("holdings")
+            .into_iter()
+            .flat_map(|holding| holding.reservations)
+            .collect();
+        all.sort();
+        all
+    };
+    let from_screen = resources(&screen_dir);
+    let from_cli = resources(&cli_dir);
+    assert_eq!(from_screen, from_cli, "резерв с экрана разошёлся с CLI");
+    assert_eq!(
+        from_screen,
+        vec!["path:src/api".to_string()],
+        "с экрана взят не тот ресурс"
+    );
+
+    // Отрицательный прогон: тот же ресурс на второй аренде обязан получить отказ, и отказ
+    // обязан назвать держателя — иначе человек ищет, кто занял, вручную.
+    let second = tasq::lease::claim(
+        &mut conn,
+        &project,
+        "PAR-2",
+        &tasq::lease::ClaimRequest::new("agent-b"),
+    )
+    .expect("вторая аренда");
+    let refused = tasq::lease::reserve(
+        &mut conn,
+        &project,
+        &second.token,
+        &[tasq::resource::Resource::parse_spec("path:src/api")],
+    )
+    .expect_err("занятый ресурс обязан отказать");
+    let text = refused.to_string();
+    assert!(
+        text.contains("PAR-1") || text.contains("tui"),
+        "отказ не назвал держателя: {text}"
+    );
+}
+
 /// Панель «что дальше» и `tasq next` называют одни и те же узлы в одном порядке.
 ///
 /// Сверяется не вызов библиотеки, а то, что попало в панель: экран мог бы звать `next` с другим

@@ -192,18 +192,11 @@ fn arg_holder(args: &Value) -> String {
 }
 
 /// Ресурс из строки `path:src/api`, `glob:src/**/*.rs`, `port:8080`.
+///
+/// Разбор — в библиотеке (`Resource::parse_spec`): тот же разбор нужен экрану, и второй его
+/// список здесь разошёлся бы с первым на первой же новой форме записи.
 fn parse_resource(raw: &str) -> crate::resource::Resource {
-    match raw.split_once(':') {
-        Some((prefix, rest)) if crate::resource::Kind::parse(prefix).is_some() => {
-            let kind = crate::resource::Kind::parse(prefix).unwrap_or(crate::resource::Kind::Path);
-            crate::resource::Resource {
-                kind,
-                value: rest.trim().to_string(),
-                mode: crate::resource::Mode::Exclusive,
-            }
-        }
-        _ => crate::resource::Resource::logical(raw.trim()),
-    }
+    crate::resource::Resource::parse_spec(raw)
 }
 
 fn arg_resources(args: &Value) -> Vec<crate::resource::Resource> {
