@@ -650,7 +650,7 @@ pub const OPERATIONS: &[Operation] = &[
         destructive: false,
         idempotent: true,
         cli: Some("mv"),
-        tui: None,
+        tui: Some("карточка: p"),
     },
     Operation {
         tool: "node_reorder",
@@ -2066,6 +2066,20 @@ pub const TUI_ARGS: &[TuiArgs] = &[
     ("node_delete", &["project", "ref"], &[]),
     ("node_get", &["project", "ref"], &[]),
     (
+        "node_move",
+        &["parent", "project", "ref"],
+        &[
+            (
+                "renumber",
+                "экран берёт номер, какой даст библиотека: `--renumber` меняет адрес насильно, и на экране это была бы кнопка «сломай ссылки»",
+            ),
+            (
+                "to_project",
+                "перенос в другой проект меняет ключ в адресе и вид узлов; с экрана он не делается — экран показывает один проект",
+            ),
+        ],
+    ),
+    (
         "node_list",
         &[
             "assignee",
@@ -2248,10 +2262,9 @@ pub const TUI_ABSENT: &[(&str, &str)] = &[
         "node_batch_update",
         "пакетная правка многих узлов требует предпросмотра списка; план TASQDEV-33.3",
     ),
-    ("node_move", "экрана переноса нет; план TASQDEV-33.3"),
     (
         "node_reorder",
-        "порядок соседей с экрана не меняется; план TASQDEV-33.3",
+        "столбец sort_order никто не читает при показе, поэтому J/K двигали бы число, которого не видно; план TASQDEV-33.15",
     ),
     (
         "project_create",

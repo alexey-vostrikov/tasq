@@ -1062,6 +1062,12 @@ fn mode_text(app: &app::App) -> String {
             Some(model::Intent::UnlinkBlocker(index)) => {
                 format!("снять зависимость {}?  y / n", index + 1)
             }
+            // Перенос называет оба адреса: вопрос «перенести?» без адресов заставляет вспоминать,
+            // куда именно человек нажал, а ошибка здесь меняет dot-ID всего поддерева.
+            Some(model::Intent::ApplyMove) => format!(
+                "перенести {}?  y / n",
+                app.move_preview.clone().unwrap_or_default()
+            ),
             Some(intent) => format!("подтвердить {intent:?}?  y / n"),
             None => String::new(),
         },
@@ -1667,6 +1673,10 @@ fn draw_search(
         model::SearchPurpose::Blocker => (
             " зависимость: кого ждёт ",
             " результат (Enter — сделать зависимостью, Esc — назад) ",
+        ),
+        model::SearchPurpose::Move => (
+            " перенос: новый родитель ",
+            " результат (Enter — предпросмотр переноса, Esc — назад) ",
         ),
         model::SearchPurpose::Open => (" поиск ", " результат (Enter — открыть, Esc — назад) "),
     };

@@ -153,6 +153,14 @@ pub struct App {
     /// `shown` может смениться от чужой записи — привязать зависимость тогда пришлось бы не к тому
     /// узлу, который человек видел, когда нажимал `l`.
     pub link_from: Option<String>,
+    /// Что покажет подтверждение переноса: старый адрес, новый и сколько узлов переедет.
+    ///
+    /// Хранится строкой, потому что это ответ библиотеки на конкретный вопрос, а не состояние:
+    /// пересчитывать его на каждом кадре значило бы спрашивать базу ради подписи. `None` — переноса
+    /// не затевалось, и `ApplyMove` без него откажет, а не перенесёт наугад.
+    pub move_preview: Option<String>,
+    /// Новый родитель, выбранный в поиске и ждущий подтверждения.
+    pub move_to: Option<String>,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -243,6 +251,8 @@ impl App {
             blocks: Vec::new(),
             transitive: Vec::new(),
             link_from: None,
+            move_preview: None,
+            move_to: None,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -443,7 +453,11 @@ impl App {
     /// Три запроса на кадр, а не один сводный: цепочка, заметки и комментарии живут в разных
     /// модулях библиотеки (`overview::context` и `comment::list`), и собирать их
     /// одним SQL значило бы завести в интерфейсе второе правило о том, что считается контекстом.
-    fn reload_card(
+    ///
+    /// `pub`, потому что это часть контракта экрана, а не внутренняя подробность: главный цикл
+    /// зовёт её после каждого кадра (`refresh_active`), и тест, проверяющий действие карточки,
+    /// обязан начать с того же состояния, что и человек за экраном.
+    pub fn reload_card(
         &mut self,
         conn: &rusqlite::Connection,
         project: &crate::project::Project,
@@ -808,6 +822,74 @@ impl App {
         if let Err(err) = self.refresh(conn, project) {
             self.fail(describe(&err));
         }
+    }
+
+    /// Считает предпросмотр переноса и спрашивает подтверждение.
+    ///
+    /// Предпросмотр берётся у библиотеки, а не считается здесь: обещанный адрес обязан совпасть с
+    /// тем, что запишет перенос, иначе подпись врёт. Отказ (перенос в себя, в потомка, слишком
+    /// глубоко) приходит оттуда же и называется словами — до вопроса, а не после «y».
+    fn prepare_move(
+        &mut self,
+        conn: &rusqlite::Connection,
+        project: &crate::project::Project,
+        to: &str,
+    ) {
+        let Some(from) = self.link_from.clone() else {
+            self.state.mode = Mode::Node;
+            self.fail("не назван узел, который переносим");
+            return;
+        };
+        match crate::node::move_preview(conn, project, &from, Some(to)) {
+            Ok(preview) => {
+                let children = preview.nodes.saturating_sub(1);
+                let tail = if children == 0 {
+                    String::new()
+                } else {
+                    format!(" и ещё {children} под ним")
+                };
+                self.move_preview = Some(format!(
+                    "{} -> {}{tail}",
+                    preview.previous_dot_id, preview.dot_id
+                ));
+                self.move_to = Some(to.to_string());
+                self.state.back_to = Some(Mode::Node);
+                self.state.pending = Some(Intent::ApplyMove);
+                self.state.mode = Mode::Confirm;
+            }
+            Err(err) => {
+                self.state.mode = Mode::Node;
+                self.fail(describe(&err));
+            }
+        }
+    }
+
+    /// Выполняет подтверждённый перенос и переводит курсор на узел по НОВОМУ адресу.
+    ///
+    /// Курсор ставится по адресу, а не по позиции: перенос меняет место в дереве, и «та же строка»
+    /// после него — уже другой узел. Найти его по старому адресу тоже нельзя, его больше нет.
+    fn apply_move(&mut self, conn: &mut rusqlite::Connection, project: &crate::project::Project) {
+        let (Some(from), Some(to)) = (self.link_from.clone(), self.move_to.clone()) else {
+            self.fail("перенос не подготовлен: выбери родителя клавишей p");
+            return;
+        };
+        let preview = self.move_preview.clone().unwrap_or_default();
+        match crate::node::move_node(conn, project, &from, Some(&to), false) {
+            Ok(moved) => {
+                let new_dot = moved.dot_id.clone();
+                self.say(format!("перенесён: {preview}"));
+                if let Err(err) = self.refresh(&*conn, project) {
+                    self.fail(describe(&err));
+                } else {
+                    self.select_by_id(&new_dot);
+                    self.reload_card(conn, project).ok();
+                }
+            }
+            Err(err) => self.fail(describe(&err)),
+        }
+        self.link_from = None;
+        self.move_to = None;
+        self.move_preview = None;
     }
 
     /// Клавиша внутри редактора: буфер разбирает её сам, экран только исполняет исход.
@@ -2008,6 +2090,8 @@ impl App {
         // чтобы искать, — а `Esc` человек нажимает именно чтобы «отменить всё».
         if matches!(intent, Intent::Cancel | Intent::Back) {
             self.link_from = None;
+            self.move_to = None;
+            self.move_preview = None;
             self.state.search_purpose = model::SearchPurpose::Open;
         }
         // Взвод «x» снимается любым намерением, кроме цифры: клавиша, нажатая минуту назад, не
@@ -2103,6 +2187,26 @@ impl App {
             }
             Intent::UnlinkBlocker(index) => {
                 self.unlink_blocker(conn, project, index);
+                return Outcome::Redraw;
+            }
+            Intent::MoveNode => {
+                // Тот же поиск, что и у зависимости: у него есть ввод, список результатов и выбор
+                // стрелками, и второй такой экран разошёлся бы с первым.
+                let Some(reference) = self.shown.clone() else {
+                    self.fail("карточка не открыта: переносить нечего");
+                    return Outcome::Redraw;
+                };
+                self.link_from = Some(reference);
+                self.state.search_purpose = model::SearchPurpose::Move;
+                self.state.input.clear();
+                self.state.results.clear();
+                self.state.result = 0;
+                self.state.back_to = Some(model::Mode::Node);
+                self.state.mode = model::Mode::Search;
+                return Outcome::Redraw;
+            }
+            Intent::ApplyMove => {
+                self.apply_move(conn, project);
                 return Outcome::Redraw;
             }
             Intent::LinkBlocker => {
@@ -2215,6 +2319,19 @@ impl App {
                         self.link_from = None;
                     }
                     model::SearchPurpose::Open => self.open_result(&*conn, project),
+                    model::SearchPurpose::Move => {
+                        let chosen = self.state.results.get(self.state.result).cloned();
+                        self.state.search_purpose = model::SearchPurpose::Open;
+                        self.state.input.clear();
+                        self.state.results.clear();
+                        match chosen {
+                            Some((dot_id, _)) => self.prepare_move(conn, project, &dot_id),
+                            None => {
+                                self.state.mode = model::Mode::Node;
+                                self.fail("в результатах ничего не выбрано");
+                            }
+                        }
+                    }
                 }
                 return Outcome::Redraw;
             }

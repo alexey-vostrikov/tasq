@@ -92,6 +92,123 @@ fn seed(dir: &Path) {
         .expect("третий");
 }
 
+/// Перенос с экрана даёт тот же результат, что `tasq mv`, — включая адрес узла и потомка.
+///
+/// Это то действие, которое человеку страшнее всего делать вслепую: меняется dot-ID, а на него
+/// ссылаются комментарии и чужие системы. Поэтому сравнивается не только «узел переехал», но и
+/// КАЖДЫЙ адрес после переноса.
+#[test]
+fn moving_from_the_card_matches_the_cli() {
+    let screen_dir = temp_dir("move-screen");
+    let cli_dir = temp_dir("move-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    // Потомок у первого узла: перенос обязан увезти его вместе с родителем и переписать адрес.
+    for dir in [&screen_dir, &cli_dir] {
+        let (code, _out, err) = run(dir, &["add", "потомок", "--parent", "PAR-1"]);
+        assert_eq!(code, 0, "подготовка: {err}");
+    }
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    assert!(app.select_by_id("PAR-1"), "курсор не встал");
+    app.state.mode = Mode::Node;
+    // Карточка обязана быть перечитана: `p` берёт переносимый узел из `shown`, а он ставится
+    // при перечитывании карточки, а не при движении курсора.
+    app.reload_card(&conn, &project).expect("карточка");
+    app.perform(&mut conn, &project, Intent::MoveNode);
+    assert_eq!(app.state.mode, Mode::Search, "поиск не открылся");
+    assert_eq!(
+        app.state.search_purpose,
+        tasq::tui::model::SearchPurpose::Move
+    );
+    for c in "третий".chars() {
+        app.state.apply(Intent::Type(c));
+        app.perform(&mut conn, &project, Intent::SearchRun);
+    }
+    assert!(!app.state.results.is_empty(), "поиск ничего не нашёл");
+    app.perform(&mut conn, &project, Intent::SearchOpen);
+    assert_eq!(
+        app.state.mode,
+        Mode::Confirm,
+        "перенос пошёл без предпросмотра: {:?}",
+        app.message
+    );
+    let preview = app.move_preview.clone().unwrap_or_default();
+    assert!(
+        preview.contains("PAR-1") && preview.contains("PAR-3"),
+        "предпросмотр не назвал оба адреса: {preview:?}"
+    );
+    assert!(
+        preview.contains("под ним"),
+        "предпросмотр не сказал про потомка: {preview:?}"
+    );
+
+    app.perform(&mut conn, &project, Intent::ApplyMove);
+
+    let (code, _out, err) = run(&cli_dir, &["mv", "PAR-1", "--parent", "PAR-3"]);
+    assert_eq!(code, 0, "CLI отказал: {err}");
+
+    let from_screen = snapshot(&screen_dir);
+    let from_cli = snapshot(&cli_dir);
+    assert_eq!(from_screen, from_cli, "перенос с экрана разошёлся с `mv`");
+    assert!(
+        from_screen
+            .iter()
+            .any(|(dot, ..)| dot.starts_with("PAR-3.")),
+        "узел не переехал под нового родителя: {from_screen:?}"
+    );
+    // Потомок переехал ВМЕСТЕ с родителем: два узла с адресом под PAR-3.
+    assert_eq!(
+        from_screen
+            .iter()
+            .filter(|(dot, ..)| dot.starts_with("PAR-3."))
+            .count(),
+        2,
+        "потомок потерялся при переносе: {from_screen:?}"
+    );
+}
+
+/// Перенос внутрь собственного потомка отказывает — тем же кодом, что и CLI, и до вопроса.
+///
+/// Экран обязан отказать ДО подтверждения: «y» на запрещённом переносе — это тупик, из которого
+/// человек выходит Esc и не понимает, что произошло.
+#[test]
+fn moving_a_node_into_its_own_descendant_refuses() {
+    let dir = temp_dir("move-cycle");
+    seed(&dir);
+    let (code, _out, err) = run(&dir, &["add", "потомок", "--parent", "PAR-1"]);
+    assert_eq!(code, 0, "подготовка: {err}");
+
+    let (mut conn, project, mut app) = open_app(&dir);
+
+    assert!(app.select_by_id("PAR-1"), "курсор не встал");
+    app.state.mode = Mode::Node;
+    app.reload_card(&conn, &project).expect("карточка");
+    app.perform(&mut conn, &project, Intent::MoveNode);
+    // Ищем по НАЗВАНИЮ: поиск идёт по тексту, а не по адресу, и адрес потомка в него не попадает.
+    for c in "потомок".chars() {
+        app.state.apply(Intent::Type(c));
+        app.perform(&mut conn, &project, Intent::SearchRun);
+    }
+    assert!(!app.state.results.is_empty(), "поиск не нашёл потомка");
+    app.perform(&mut conn, &project, Intent::SearchOpen);
+
+    assert_eq!(
+        app.state.mode,
+        Mode::Node,
+        "экран открыл подтверждение запрещённого переноса"
+    );
+    let message = app.message.clone().unwrap_or_default();
+    assert!(
+        message.contains("MOVE_INTO_SELF") || message.contains("сам"),
+        "отказ не назван: {message:?}"
+    );
+    // Дерево не поехало: адрес узла прежний.
+    let after = tasq::node::resolve(&conn, &project, "PAR-1").expect("узел");
+    assert_eq!(after.dot_id, "PAR-1", "отказ всё-таки перенёс узел");
+}
+
 /// Снимок базы: адрес, название, хранимый статус, признак архива.
 ///
 /// Порядок сортируется: доска переставляет строки по статусу и названию, а сравнение наборов не

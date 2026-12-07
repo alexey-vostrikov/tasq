@@ -248,6 +248,10 @@ pub enum Intent {
     UnlinkBlocker(usize),
     /// Открыть поиск узла, от которого этот узел будет зависеть.
     LinkBlocker,
+    /// Открыть поиск нового родителя: найденный узел станет местом переноса.
+    MoveNode,
+    /// Подтверждённый перенос — после предпросмотра.
+    ApplyMove,
     /// Поиск с назначением: найденный узел станет блокером текущего.
     ///
     /// Не отдельный режим, а та же строка поиска: у неё уже есть ввод, список результатов и
@@ -263,6 +267,8 @@ pub enum SearchPurpose {
     Open,
     /// Сделать найденный узел блокером того, что открыт в карточке.
     Blocker,
+    /// Перенести открытый узел внутрь найденного.
+    Move,
 }
 
 /// Что сделает цифра в карточке, когда её нажмут.
@@ -412,6 +418,10 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // `L` — снять: цифра назовёт, какую из перечисленных в разделе «ждёт».
                 K::Char('l') => Some(I::LinkBlocker),
                 K::Char('L') => Some(I::ArmCard(CardAction::Unlink)),
+                // `p` — перенос: адрес узла сменится, и это то, что страшнее всего делать
+                // вслепую из CLI. `m` занято комментарием, `M` — свободна, но перенос это
+                // действие, а не вид, и строчная читается как «перенести».
+                K::Char('p') => Some(I::MoveNode),
                 _ => None,
             };
             if let Some(intent) = remapped {
@@ -648,6 +658,8 @@ impl State {
             | I::DeleteComment(_)
             | I::UnlinkBlocker(_)
             | I::LinkBlocker
+            | I::MoveNode
+            | I::ApplyMove
             | I::SearchPurpose(_) => O::Act(intent),
             I::MoveDown => self.step(1),
             I::MoveUp => self.step(-1),
@@ -1170,6 +1182,20 @@ mod tests {
         // Многострочный редактор фильтру не нужен: поля короткие.
         assert_eq!(intent(Mode::Filter, K::Ctrl('e')), None);
         assert_eq!(intent(Mode::Form, K::Ctrl('e')), Some(I::EditText));
+    }
+
+    /// `p` открывает перенос, `L`/`l` — зависимости: клавиши карточки не спорят между собой.
+    #[test]
+    fn p_opens_the_move_and_does_not_take_another_card_key() {
+        assert_eq!(intent(Mode::Node, K::Char('p')), Some(I::MoveNode));
+        assert_eq!(intent(Mode::Node, K::Char('l')), Some(I::LinkBlocker));
+        assert_eq!(
+            intent(Mode::Node, K::Char('L')),
+            Some(I::ArmCard(CardAction::Unlink))
+        );
+        assert_eq!(intent(Mode::Node, K::Char('m')), Some(I::AddComment));
+        // На доске `p` свободна: переносить там нечего, курсор — не открытый узел.
+        assert_eq!(intent(Mode::Board, K::Char('p')), None);
     }
 
     /// Подтверждение отвечает только на `y` и `n`; остальные клавиши его не закрывают.

@@ -1854,11 +1854,7 @@ pub fn move_node(
     // Если занят — берётся следующий свободный. Молча падать на `UNIQUE constraint` нельзя:
     // перенос в уже занятую ветку — обычная операция, а не ошибка вызывающего.
     let next_free = |tx: &rusqlite::Transaction<'_>| -> Result<i64> {
-        Ok(tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM nodes WHERE project_id = ?1 AND parent_id IS ?2",
-            params![project.id, parent_id],
-            |row| row.get(0),
-        )?)
+        next_free_seq(tx, project.id, parent_id)
     };
     let candidate = |seq: i64| -> String {
         if parent_path.is_empty() {
@@ -1868,11 +1864,7 @@ pub fn move_node(
         }
     };
     let taken = |tx: &rusqlite::Transaction<'_>, path: &str| -> Result<bool> {
-        Ok(tx.query_row(
-            "SELECT COUNT(*) FROM nodes WHERE project_id = ?1 AND path = ?2 AND id <> ?3",
-            params![project.id, path, node.id],
-            |row| row.get::<_, i64>(0),
-        )? > 0)
+        path_taken(tx, project.id, path, node.id)
     };
 
     // `--renumber` и занятый номер ведут к одному и тому же: берём следующий свободный.
@@ -1970,6 +1962,98 @@ pub fn move_node(
     }
     tx.commit()?;
     load_by_id(conn, &project, node.id)
+}
+
+/// Свободный номер среди детей указанного родителя.
+///
+/// Вынесено из `move_node` ради предпросмотра: он обязан считать адрес ТЕМ ЖЕ способом, иначе
+/// обещанный адрес разойдётся с настоящим — а обещание, которое не сбывается, хуже отсутствия.
+fn next_free_seq(conn: &Connection, project_id: i64, parent_id: Option<i64>) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM nodes WHERE project_id = ?1 AND parent_id IS ?2",
+        params![project_id, parent_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Занят ли путь в проекте — не считая самого переносимого узла.
+fn path_taken(conn: &Connection, project_id: i64, path: &str, exclude_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM nodes WHERE project_id = ?1 AND path = ?2 AND id <> ?3",
+        params![project_id, path, exclude_id],
+        |row| row.get::<_, i64>(0),
+    )? > 0)
+}
+
+/// Что произойдёт при переносе — без записи.
+///
+/// Нужен экрану: перенос меняет адрес, и человеку страшнее всего делать это вслепую. Считается тем
+/// же кодом, что и сам перенос (`next_free_seq`, `path_taken`, тот же `creates_cycle`), поэтому
+/// предпросмотр не может обещать один адрес, а записать другой. `nodes` — сколько узлов переедет:
+/// сам узел и его потомки.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MovePreview {
+    pub previous_dot_id: String,
+    /// Адрес, который узел получит. Совпадает с `previous_dot_id`, если номер свободен.
+    pub dot_id: String,
+    pub parent: Option<String>,
+    pub nodes: usize,
+}
+
+pub fn move_preview(
+    conn: &Connection,
+    project: &Project,
+    reference: &str,
+    new_parent: Option<&str>,
+) -> Result<MovePreview> {
+    let (project, node) = resolve_with_project(conn, project, reference)?;
+    let (parent_id, parent_path, parent_dot) = match new_parent {
+        Some(reference) => {
+            let parent = resolve(conn, &project, reference)?;
+            // Цикл проверяется тем же `creates_cycle`, что и запись: предпросмотр обязан
+            // отказать там, где откажет перенос, и не может разрешить запрещённое.
+            if parent.id == node.id || creates_cycle(conn, node.id, parent.id)? {
+                return Err(Error::MoveIntoSelf {
+                    dot_id: node.dot_id.clone(),
+                    target: parent.dot_id.clone(),
+                });
+            }
+            (Some(parent.id), parent.path, Some(parent.dot_id))
+        }
+        None => (None, String::new(), None),
+    };
+    let candidate = |seq: i64| -> String {
+        if parent_path.is_empty() {
+            seq.to_string()
+        } else {
+            format!("{parent_path}.{seq}")
+        }
+    };
+    // Номер сохраняется, если свободен у нового родителя: то же правило, что в `move_node`, и без
+    // него предпросмотр пугал бы сменой адреса там, где адрес не меняется.
+    let seq = if path_taken(conn, project.id, &candidate(node.seq), node.id)? {
+        next_free_seq(conn, project.id, parent_id)?
+    } else {
+        node.seq
+    };
+    let new_path = candidate(seq);
+    validate_path(&new_path)?;
+    let descendants: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM nodes WHERE id IN ({})",
+            crate::tree::descendants_sql()
+        ),
+        params![node.id],
+        |row| row.get(0),
+    )?;
+    Ok(MovePreview {
+        previous_dot_id: node.dot_id,
+        dot_id: project.dot_id(&new_path),
+        parent: parent_dot,
+        // `descendants_sql` — только потомки, без самого узла: он переезжает первым и считается
+        // здесь же, иначе «переедет 1 узел» на узле с детьми читалось бы как «детей не тронет».
+        nodes: usize::try_from(descendants + 1).unwrap_or(usize::MAX),
+    })
 }
 
 /// Что получилось при переносе узла в другой проект.
