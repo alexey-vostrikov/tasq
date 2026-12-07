@@ -190,6 +190,10 @@ enum Command {
         /// Leave the branch empty even inside a repository
         #[arg(long, conflicts_with = "branch")]
         no_branch: bool,
+        /// Worktree this node is worked in; without a value — the repository root.
+        /// Out of a repository the flag refuses: an empty path is not a guess worth making.
+        #[arg(long, value_name = "PATH", num_args = 0..=1)]
+        worktree: Option<Option<String>>,
         /// Tag; repeatable (`--tag api --tag dns`)
         #[arg(long = "tag", value_name = "NAME")]
         tags: Vec<String>,
@@ -275,7 +279,8 @@ enum Command {
         /// Clear the branch
         #[arg(long = "no-branch", conflicts_with = "branch")]
         no_branch: bool,
-        /// Worktree this node is worked in; without a value — the repository root
+        /// Worktree this node is worked in; without a value — the repository root.
+        /// Out of a repository the flag refuses: an empty path is not a guess worth making.
         #[arg(long, value_name = "PATH", num_args = 0..=1)]
         worktree: Option<Option<String>>,
         /// Allow guarded transitions (reopen a closed node, finish with open children)
@@ -1529,7 +1534,29 @@ fn progress(node: &Node) -> String {
     format!("{percent}%")
 }
 
-/// Часы без хвоста «.0»: `12` читается как двенадцать часов, `12.0` — как дробь.
+/// Путь рабочего дерева из флага `--worktree`: без значения — корень текущего репозитория.
+///
+/// Вне репозитория флаг БЕЗ значения отказывает, а не пишет пустую строку. Пустой путь в базе
+/// неотличим от «не задано», и человек, поставивший флаг, получил бы молчаливое «ничего» —
+/// то есть тот самый мягкий фолбэк, из-за которого у поля `branch` ноль заполнений на 356
+/// узлов. Снять путь по-прежнему можно явно: `--worktree ""`.
+fn worktree_flag(value: &Option<Option<String>>) -> Result<Option<String>> {
+    match value {
+        None => Ok(None),
+        Some(Some(path)) => Ok(Some(path.clone())),
+        Some(None) => match git::current_root() {
+            Some(root) => Ok(Some(root)),
+            None => Err(Error::InvalidValue {
+                field: "worktree".to_string(),
+                value: "no value, and this is not a git repository: pass a path, \
+                        or `--worktree \"\"` to clear it"
+                    .to_string(),
+            }),
+        },
+    }
+}
+
+/// Строка без хвоста «.0»: `12` читается как двенадцать часов, `12.0` — как дробь.
 fn hours_text(hours: f64) -> String {
     if (hours.fract()).abs() < f64::EPSILON {
         format!("{hours:.0}")
@@ -2135,6 +2162,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             source,
             branch,
             no_branch,
+            worktree,
             tags,
         } => {
             let (mut conn, project) = open(cli.db.as_deref(), cli.project.as_deref())?;
@@ -2151,6 +2179,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             } else {
                 git::resolve(branch.as_ref()).or_else(git::current_branch)
             };
+            // Путь дерева: флаг без значения — корень репозитория, вне git — отказ с названным
+            // флагом. Пустая строка при создании значит «не задано», поэтому молчаливое «ничего
+            // не записалось» читалось бы как «путь уже стоит».
+            let worktree_value = worktree_flag(worktree)?;
             let created = node::create(
                 &mut conn,
                 &project,
@@ -2165,7 +2197,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                     weight: *weight,
                     source_ref: source.as_deref(),
                     branch: branch_value.as_deref(),
-                    worktree: None,
+                    worktree: worktree_value.as_deref(),
                     tags: (!tags.is_empty()).then_some(tags.as_slice()),
                 },
             )?;
@@ -2466,11 +2498,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                 None => None,
             };
             // Путь дерева считаем до `Patch`: строку надо держать, пока живёт заимствование.
-            let worktree_value: Option<String> = match worktree {
-                None => None,
-                Some(Some(path)) => Some(path.clone()),
-                Some(None) => Some(git::current_root().unwrap_or_default()),
-            };
+            let worktree_value: Option<String> = worktree_flag(worktree)?;
             let updated = node::update(
                 &mut conn,
                 &project,

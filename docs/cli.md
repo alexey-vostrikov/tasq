@@ -129,6 +129,7 @@ tasq add [ОПЦИИ]
 | `--source` | `SOURCE` | — | Reference to the code this work touches |
 | `--branch` | `NAME` | — | Git branch this node belongs to; defaults to the current branch |
 | `--no-branch` | — | — | Leave the branch empty even inside a repository |
+| `--worktree` | `PATH` | — | Worktree this node is worked in; without a value — the repository root. Out of a repository the flag refuses: an empty path is not a guess worth making |
 | `--tag` | `NAME` | — | Tag; repeatable (`--tag api --tag dns`) |
 
 ## `show`
@@ -188,7 +189,7 @@ tasq set [ОПЦИИ]
 | `--token` | `TOKEN` | — | Lease token: required to move the node into in_progress |
 | `--branch` | `NAME` | — | Git branch this node belongs to; without a value — the current branch |
 | `--no-branch` | — | — | Clear the branch |
-| `--worktree` | `PATH` | — | Worktree this node is worked in; without a value — the repository root |
+| `--worktree` | `PATH` | — | Worktree this node is worked in; without a value — the repository root. Out of a repository the flag refuses: an empty path is not a guess worth making |
 | `--force` | — | — | Allow guarded transitions (reopen a closed node, finish with open children) |
 | `--lock-desc` | — | — | Protect the description from rewrites |
 | `--unlock-desc` | — | — | Allow the description to change again |

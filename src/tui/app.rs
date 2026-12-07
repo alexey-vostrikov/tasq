@@ -4607,6 +4607,49 @@ mod tests {
         assert_eq!(app.state.mode, Mode::Node, "карточка не открылась");
     }
 
+    /// Комментарий не двигает `updated_at`, но карточка называет его отдельной строкой.
+    ///
+    /// Зачем это отдельно. Строка «изменён» печатает `nodes.updated_at`, а `comment::add` его не
+    /// трогает — так и задумано: комментарий не правка узла. Без отдельной строки карточка
+    /// врала бы про время: тридцать комментариев и «изменён неделю назад». Проверяется именно
+    /// пара утверждений, потому что по одному они выполняются и при сломанной второй половине.
+    #[test]
+    fn a_comment_shows_its_own_date_without_moving_the_update_stamp() {
+        let (mut conn, project) = simple("comment-stamp");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-comment-stamp");
+        app.state.mode = Mode::Node;
+        app.reload_card(&conn, &project).expect("карточка");
+        let before = app.meta.updated_at.clone();
+        assert_eq!(
+            app.meta.commented_at, None,
+            "комментариев ещё нет, а строка уже есть"
+        );
+
+        // Пауза: без неё комментарий получит ту же миллисекунду, и «новее» станет неотличимо
+        // от «одновременно».
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let node = crate::node::resolve(&conn, &project, "EDT-1").expect("узел");
+        crate::comment::add(&mut conn, &project, &node.dot_id, "заметка", "agent")
+            .expect("комментарий");
+        app.reload_card(&conn, &project)
+            .expect("карточка после комментария");
+
+        assert_eq!(
+            app.meta.updated_at, before,
+            "комментарий сдвинул updated_at узла"
+        );
+        let commented = app
+            .meta
+            .commented_at
+            .clone()
+            .expect("карточка не назвала свежий комментарий");
+        assert!(
+            commented > before,
+            "дата комментария не новее правки: {commented} <= {before}"
+        );
+    }
+
     fn simple(tag: &str) -> (rusqlite::Connection, crate::project::Project) {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
