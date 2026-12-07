@@ -17,6 +17,7 @@ use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
 };
 
+use super::NEXT_LIMIT;
 use super::actions;
 use super::hits;
 use super::model::{self, Intent, Key, Mode, Outcome, State};
@@ -175,6 +176,15 @@ pub struct App {
     /// Курсор панели держателей. Отдельно от `state.row`: это другой список, и общий номер
     /// означал бы, что движение в одном двигает другой.
     pub holding_row: usize,
+    /// История статусов открытого узла, по возрастанию времени (`tasq history`).
+    ///
+    /// Читается тем же `history::timeline`, что и команда: карточка отвечает на вопрос «почему
+    /// задача сейчас здесь», а выводить это правило второй раз значило бы завести два ответа.
+    pub history: Vec<crate::history::Transition>,
+    /// Кандидаты «что дальше» с причиной выбора (`tasq next`).
+    pub next: Vec<crate::edge::Candidate>,
+    /// Курсор панели «что дальше».
+    pub next_row: usize,
     /// Экран, на который вернёт закрытие редактора: форма или запись. Хранится отдельно от
     /// `state.back_to`, потому что подтверждение отказа само занимает `back_to`.
     pub editor_return: Mode,
@@ -269,6 +279,9 @@ impl App {
             move_to: None,
             holdings: Vec::new(),
             holding_row: 0,
+            history: Vec::new(),
+            next: Vec::new(),
+            next_row: 0,
             editor_return: Mode::Board,
             editor_preview: true,
             editor_view: std::cell::Cell::new((0, 0)),
@@ -484,6 +497,7 @@ impl App {
         self.blockers.clear();
         self.blocks.clear();
         self.transitive.clear();
+        self.history.clear();
         let reference = self.selected().map(|row| row.dot_id.clone());
         // Другой узел — текст начинается сверху. Проверка по «показанному» узлу, а не по факту
         // перечитывания: доска перечитывается на каждом тике (раз в четверть секунды), и сброс по
@@ -512,6 +526,9 @@ impl App {
                 deleted: node.deleted_at.is_some(),
                 lease_expires_at: node.lease_expires_at.clone(),
             };
+            // История — тем же чтением, что `tasq history`: таблица переходов, а не журнал.
+            // Ошибка здесь так же не должна ломать карточку, как и ошибка контекста.
+            self.history = crate::history::timeline(conn, node.id).unwrap_or_default();
         }
         // Ошибка чтения панели не должна ломать доску: панель — удобство, а доска — работа.
         if let Ok(chain) = crate::overview::context(conn, project, &reference) {
@@ -1377,7 +1394,7 @@ impl App {
                         // Панель держателей — свой список со своим курсором: `j`/`k` двигают ЕЁ
                         // строку, а не доску под ней. Перехват здесь, потому что модель на
                         // `MoveDown` двигает доску сама и до исполнения намерение не доходит.
-                        if self.state.mode == model::Mode::Holdings
+                        if matches!(self.state.mode, model::Mode::Holdings | model::Mode::Next)
                             && matches!(
                                 intent,
                                 Intent::MoveDown
@@ -2304,6 +2321,62 @@ impl App {
                     "удалённые скрыты"
                 };
                 return self.reload(conn, project, shown);
+            }
+            Intent::NextOpen => {
+                // Предел десяти: `next` отвечает «за что взяться», а не «вот весь бэклог».
+                // Больше десятка человек всё равно не читает — он берёт первое.
+                match crate::edge::next_candidates_on(&*conn, project, NEXT_LIMIT, None) {
+                    Ok(list) => {
+                        self.next = list;
+                        self.next_row = 0;
+                        self.state.back_to = Some(Mode::Board);
+                        self.state.mode = Mode::Next;
+                        if self.next.is_empty() {
+                            self.say("брать нечего: всё в работе, закрыто или заблокировано");
+                        }
+                    }
+                    Err(err) => self.fail(describe(&err)),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::Open if self.state.mode == Mode::Next => {
+                let target = self.next.get(self.next_row).map(|c| c.dot_id.clone());
+                match target {
+                    Some(dot) if self.select_by_id(&dot) => {
+                        self.state.mode = Mode::Node;
+                        self.state.back_to = Some(Mode::Board);
+                        if let Err(err) = self.reload_card(&*conn, project) {
+                            self.fail(describe(&err));
+                        }
+                    }
+                    Some(dot) => self.fail(format!("{dot} нет на доске: он закрыт фильтром")),
+                    None => self.fail("в панели ничего не выбрано"),
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveDown if self.state.mode == Mode::Next => {
+                if !self.next.is_empty() {
+                    self.next_row = (self.next_row + 1).min(self.next.len() - 1);
+                }
+                return Outcome::Redraw;
+            }
+            Intent::MoveUp if self.state.mode == Mode::Next => {
+                self.next_row = self.next_row.saturating_sub(1);
+                return Outcome::Redraw;
+            }
+            Intent::Back if matches!(self.state.mode, Mode::Holdings | Mode::Next) => {
+                self.state.mode = Mode::Board;
+                self.state.back_to = None;
+                self.holdings.clear();
+                self.next.clear();
+                return Outcome::Redraw;
+            }
+            Intent::Cancel if matches!(self.state.mode, Mode::Holdings | Mode::Next) => {
+                self.state.mode = Mode::Board;
+                self.state.back_to = None;
+                self.holdings.clear();
+                self.next.clear();
+                return Outcome::Redraw;
             }
             Intent::HoldingsOpen => {
                 match crate::lease::holdings(&*conn, project) {

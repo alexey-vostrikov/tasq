@@ -382,6 +382,183 @@ fn claiming_from_the_board_matches_the_cli() {
     );
 }
 
+/// Панель «что дальше» и `tasq next` называют одни и те же узлы в одном порядке.
+///
+/// Сверяется не вызов библиотеки, а то, что попало в панель: экран мог бы звать `next` с другим
+/// пределом или другим проектом, и экранный тест внутри `App` этого не поймал бы.
+#[test]
+fn the_next_panel_matches_the_next_command() {
+    let screen_dir = temp_dir("next-screen");
+    let cli_dir = temp_dir("next-cli");
+    seed(&screen_dir);
+    seed(&cli_dir);
+
+    let (mut conn, project, mut app) = open_app(&screen_dir);
+    // `next` отдаёт узлы в очереди (`todo`, `planned`, `review`) — и только они бывают
+    // кандидатами. Узлы `seed` — корневые (`epic`), и эпик в очередь не встаёт: `update`
+    // справедливо отказывает переходом `InvalidTransition`. Поэтому кандидатом заводится
+    // подзадача, как её завёл бы человек, и статус ставится библиотечной правкой, а не SQL.
+    tasq::node::create(
+        &mut conn,
+        &project,
+        tasq::node::NewNode {
+            parent: Some("1"),
+            title: "кандидат в работу",
+            kind: Some(tasq::status::Kind::Task),
+            description: None,
+            priority: Some("high"),
+            due_date: None,
+            // Оценка обязательна: `claim` с 35-го эпика отказывает без неё
+            // (`EstimateRequired`), и фикстура должна проходить тот же гейт, что и человек.
+            estimated_hours: Some(2.0),
+            weight: None,
+            source_ref: None,
+            branch: None,
+            worktree: None,
+            tags: None,
+        },
+    )
+    .expect("кандидат");
+    tasq::node::update(
+        &mut conn,
+        &project,
+        "1.1",
+        tasq::node::Patch {
+            status: Some(tasq::status::Status::Todo),
+            ..Default::default()
+        },
+    )
+    .expect("статус");
+    // То же на базе CLI: иначе `next` там отвечал бы «брать нечего», и сравнение ловило бы
+    // разницу фикстур, а не разницу путей.
+    {
+        let db = cli_dir.join(".tasq").join("tasq.db");
+        let mut cli_conn = tasq::db::open(&db).expect("open");
+        let cli_project = tasq::project::first_project(&cli_conn).expect("project");
+        tasq::node::create(
+            &mut cli_conn,
+            &cli_project,
+            tasq::node::NewNode {
+                parent: Some("1"),
+                title: "кандидат в работу",
+                kind: Some(tasq::status::Kind::Task),
+                description: None,
+                priority: Some("high"),
+                due_date: None,
+                estimated_hours: Some(2.0),
+                weight: None,
+                source_ref: None,
+                branch: None,
+                worktree: None,
+                tags: None,
+            },
+        )
+        .expect("кандидат");
+        tasq::node::update(
+            &mut cli_conn,
+            &cli_project,
+            "1.1",
+            tasq::node::Patch {
+                status: Some(tasq::status::Status::Todo),
+                ..Default::default()
+            },
+        )
+        .expect("статус");
+    }
+    app.perform(&mut conn, &project, Intent::NextOpen);
+    assert_eq!(app.state.mode, Mode::Next, "панель не открылась");
+    let from_screen: Vec<String> = app.next.iter().map(|c| c.dot_id.clone()).collect();
+    assert!(!from_screen.is_empty(), "панель пуста на фикстуре");
+
+    let (code, stdout, stderr) = run(&cli_dir, &["next", "--json", "--limit", "10"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let from_cli: Vec<String> = value
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|row| row["dot_id"].as_str().expect("dot_id").to_string())
+        .collect();
+
+    // Порядок сравнивается тоже: он и есть ответ `next`, а совпадение множества при разном
+    // порядке означало бы, что экран советует браться за другое.
+    assert_eq!(from_screen, from_cli, "панель разошлась с `next`");
+
+    // Отрицательный прогон: взятый в работу узел обязан уйти из панели. Без него проверка выше
+    // проходила бы и на панели, которая показывает весь бэклог независимо от занятости.
+    let taken = from_screen[0].clone();
+    tasq::lease::claim(
+        &mut conn,
+        &project,
+        &taken,
+        &tasq::lease::ClaimRequest::new("agent-a"),
+    )
+    .expect("claim");
+    app.perform(&mut conn, &project, Intent::NextOpen);
+    assert!(
+        !app.next.iter().any(|c| c.dot_id == taken),
+        "узел в работе остался в «что дальше»: {taken}"
+    );
+}
+
+/// История статусов в карточке — та же, что `tasq history` отдаёт JSON-ом.
+///
+/// Карточка показывает хвост из пяти переходов, поэтому сверяется не число строк на экране, а
+/// прочитанная история: экран и команда обязаны видеть один и тот же список переходов, а
+/// сколько из них влезло в карточку — вопрос места, а не данных.
+#[test]
+fn the_card_history_matches_the_history_command() {
+    let dir = temp_dir("history");
+    seed(&dir);
+    let (mut conn, project, mut app) = open_app(&dir);
+    // Переход делаем настоящим путём: аренда даёт `in_progress`, релиз — `todo`.
+    let lease = tasq::lease::claim(
+        &mut conn,
+        &project,
+        "PAR-1",
+        &tasq::lease::ClaimRequest::new("agent-a"),
+    )
+    .expect("claim");
+    tasq::lease::release(
+        &mut conn,
+        &project,
+        &lease.token,
+        tasq::lease::Outcome::Released,
+        None,
+        None,
+        false,
+    )
+    .expect("release");
+    app.select_by_id("PAR-1");
+    app.reload_card(&conn, &project).expect("reload");
+    assert!(!app.history.is_empty(), "история в карточке пуста");
+
+    let (code, stdout, stderr) = run(&dir, &["history", "PAR-1", "--json"]);
+    assert_eq!(code, 0, "CLI отказал: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let from_cli: Vec<(String, String, String)> = value["transitions"]
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|row| {
+            (
+                row["at"].as_str().expect("at").to_string(),
+                row["to"].as_str().expect("to").to_string(),
+                row["cause"].as_str().expect("cause").to_string(),
+            )
+        })
+        .collect();
+    let from_card: Vec<(String, String, String)> = app
+        .history
+        .iter()
+        .map(|t| (t.at.clone(), t.to.clone(), t.cause.clone()))
+        .collect();
+    assert_eq!(
+        from_card, from_cli,
+        "история карточки разошлась с `history`"
+    );
+}
+
 /// Панель держателей показывает то же, что `tasq holders`: те же узлы и держатели.
 ///
 /// Держателей берут на ОБЕИХ базах одним кодом, но сверяется не вызов библиотеки, а то, что попало

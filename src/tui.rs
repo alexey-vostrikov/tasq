@@ -759,6 +759,7 @@ fn frame_height_for(app: &app::App) -> u16 {
         // Держатели — строка на аренду плюс рамка и подсказка; ниже пяти строк панель
         // превращалась бы в одну строку заголовка.
         model::Mode::Holdings => 4 + app.holdings.len() as u16 + 5,
+        model::Mode::Next => 4 + app.next.len() as u16 + 5,
         // Редактор — две панели рядом и строка подсказки: ниже двадцати строк предпросмотр
         // показывает заголовок и ничего больше, и судить о разметке по нему нельзя.
         model::Mode::Editor => 20,
@@ -821,6 +822,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &app::App) -> Hits {
         model::Mode::Form | model::Mode::Note => draw_form(frame, app, content, &status),
         model::Mode::Filter => draw_filter(frame, app, content, &status),
         model::Mode::Holdings => draw_holdings(frame, app, content, &status),
+        model::Mode::Next => draw_next(frame, app, content, &status),
         // У редактора попадание одно — текстовое поле: клик по нему ставит курсор.
         model::Mode::Editor => hits.absorb(draw_editor(frame, app, content, &status)),
         model::Mode::Search => draw_search(frame, app, content, &status),
@@ -993,6 +995,7 @@ const HELP_LINES: &[(&str, &str)] = &[
     ("D / A", "скрыть выполненное / архив"),
     ("B", "ветка"),
     ("V / F", "удалённые / фильтры доски"),
+    ("N / L", "что дальше / кто что держит"),
     ("T", "тема"),
     ("PgUp/PgDn", "страница: панель или карточка"),
     ("q", "выход"),
@@ -1370,6 +1373,61 @@ fn draw_form(
                 .borders(Borders::ALL)
                 .border_style(theme.focus_style())
                 .title(title),
+            status,
+            area.width,
+            theme,
+            false,
+        )),
+        area,
+    );
+}
+
+/// Панель «что дальше»: кандидаты с причиной выбора, как их отдаёт `tasq next`.
+///
+/// Причина печатается всегда: без неё это просто отсортированный список, и человек не может ни
+/// согласиться с порядком, ни возразить ему. Срок и разблокировка — те же поля, по которым
+/// считается оценка, поэтому они видны, а не спрятаны в числе `score`.
+fn draw_next(
+    frame: &mut ratatui::Frame<'_>,
+    app: &app::App,
+    area: ratatui::layout::Rect,
+    status: &Status,
+) {
+    let theme = app.theme;
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    if app.next.is_empty() {
+        lines.push(Line::from("  брать нечего").style(theme.dim_style()));
+    }
+    for (index, candidate) in app.next.iter().enumerate() {
+        let due = match (&candidate.due_date, candidate.days_overdue) {
+            (_, days) if days > 0 => format!("просрочен на {days} дн"),
+            (Some(date), _) => format!("срок {date}"),
+            (None, _) => String::new(),
+        };
+        let unblocks = match candidate.unblocks {
+            0 => String::new(),
+            1 => "разблокирует 1".to_string(),
+            count => format!("разблокирует {count}"),
+        };
+        let text = format!(
+            "{:<14} {:<8} {:<24} {} {}",
+            candidate.dot_id, candidate.priority, candidate.reason, due, unblocks
+        );
+        let mut line = Line::from(text.trim_end().to_string());
+        // Курсор — фоном, состояние — цветом текста: так же, как на доске и у держателей.
+        line = if index == app.next_row {
+            line.style(theme.selected_style())
+        } else {
+            line.style(theme.text_style())
+        };
+        lines.push(line);
+    }
+    frame.render_widget(
+        Paragraph::new(lines).block(with_status(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border_style())
+                .title(" что дальше (Enter — узел, Esc — назад) "),
             status,
             area.width,
             theme,
@@ -2077,6 +2135,38 @@ fn draw_card(
             lines.extend(rows);
         }
     }
+    // История статусов: ответ на вопрос «почему задача сейчас здесь». Последние сверху —
+    // свежее важнее давнего, а ответ «как мы сюда пришли» нужен первым. Полная история в
+    // карточке была бы логом в логе, поэтому хвост называет число и команду, где он весь.
+    if !app.history.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(heading("история"));
+        for transition in app.history.iter().rev().take(HISTORY_IN_CARD) {
+            let from = transition.from.as_deref().unwrap_or("создан");
+            // Исполнитель печатается только когда он есть: у переходов по аренде он бывает
+            // пустым, и «()» в строке читалось бы как пропавшее имя.
+            let actor = transition
+                .actor
+                .as_deref()
+                .map(|who| format!(" · {who}"))
+                .unwrap_or_default();
+            lines.push(Line::from(format!(
+                "{} {from} -> {} — {}{actor}",
+                stamp(&transition.at),
+                transition.to,
+                transition.reason
+            )));
+        }
+        if app.history.len() > HISTORY_IN_CARD {
+            lines.push(
+                Line::from(format!(
+                    "ещё {} — `tasq history`",
+                    app.history.len() - HISTORY_IN_CARD
+                ))
+                .style(theme.dim_style()),
+            );
+        }
+    }
     // Подсказки здесь больше нет: она стоит в НИЖНЕЙ РАМКЕ карточки. Рамка — подпись панели, а не
     // содержимое: в содержимом подсказка занимала строку, уезжала при прокрутке и исчезала с
     // длинным текстом, а её место — то, что видно всегда.
@@ -2600,6 +2690,18 @@ fn draw_kanban(
 /// Пробелы с обеих сторон у стрелки — не украшение: без них `<- карточка` читается одним
 /// словом-ребусом, а с ними видно отдельный элемент, по которому можно попасть мышью.
 const CARD_TITLE: &str = " <- карточка ";
+
+/// Сколько кандидатов «что дальше» показывать.
+///
+/// Десять — потому что `next` отвечает «за что взяться», а не «вот весь бэклог»: человек читает
+/// первые строки, остальные только занимают экран.
+const NEXT_LIMIT: usize = 10;
+
+/// Сколько переходов истории показывать в карточке.
+///
+/// Пять — потому что это ответ на «почему задача здесь», а не отчёт: полная история живёт в
+/// `tasq history`, и она же остаётся единственным местом, где видно всё.
+const HISTORY_IN_CARD: usize = 5;
 
 /// Прямоугольник стрелки в заголовке.
 ///
