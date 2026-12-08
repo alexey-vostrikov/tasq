@@ -914,11 +914,23 @@ pub fn update(
     if let Some(assigned) = patch.assigned_to
         && node.assigned_to.as_deref() != Some(assigned)
     {
+        // Пустая строка — «снять исполнителя», а не человек с пустым именем: то же правило,
+        // что у `branch` ниже. Без него `set --assignee ""` писал '', и `ls --assignee ""`
+        // находил узел, у которого исполнителя нет, — то есть два разных состояния одного
+        // факта. Экран передаёт пустое поле сюда же и получает тот же ответ.
+        let (value, new) = if assigned.is_empty() {
+            (Value::Null, None)
+        } else {
+            (
+                Value::Text(assigned.to_string()),
+                Some(assigned.to_string()),
+            )
+        };
         changes.push(Change {
             column: "assigned_to",
-            value: Value::Text(assigned.to_string()),
+            value,
             old: node.assigned_to.clone(),
-            new: Some(assigned.to_string()),
+            new,
         });
     }
     if let Some(due) = patch.due_date

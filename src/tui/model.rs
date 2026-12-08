@@ -242,6 +242,8 @@ pub enum Intent {
     LogFilterNode,
     /// Взять ресурс на своей живой аренде: форма с одним полем (`tasq reserve`).
     ReserveOpen,
+    /// Enter в форме: углубиться в текущее поле, если оно многострочное, иначе записать.
+    FieldEditor,
     /// Прокрутка панели под канбаном или справа: страница вниз, вверх, к началу.
     ///
     /// Панель — не доска: у неё нет курсора, и двигать там нечего. Поэтому прокручивается само
@@ -346,6 +348,9 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
             return match key {
                 // До таблицы печатных символов: иначе `e` стала бы буквой в тексте.
                 K::Ctrl('e') => Some(I::EditText),
+                // Запись одна на все формы — Ctrl+S, как в панели правки: в заметке поле
+                // многострочное, Enter в нём означает «продолжить текст», а не «сохранить».
+                K::Ctrl('s') => Some(I::SubmitForm),
                 K::Char(c) => Some(I::Type(c)),
                 K::Backspace => Some(I::Erase),
                 K::Enter => Some(I::SubmitForm),
@@ -362,10 +367,16 @@ pub fn intent(mode: Mode, key: Key) -> Option<Intent> {
                 // В панели фильтров его нет: поля короткие, а многострочный редактор в фильтре
                 // (по исполнителю или метке) обещал бы то, чего фильтр не примет.
                 K::Ctrl('e') if mode == Mode::Form => Some(I::EditText),
+                K::Ctrl('s') if mode == Mode::Form => Some(I::SubmitForm),
                 K::Char(c) => Some(I::Type(c)),
                 K::Backspace => Some(I::Erase),
                 K::Tab | K::Down => Some(I::FieldNext),
                 K::BackTab | K::Up => Some(I::FieldPrev),
+                // Enter — углубиться в многострочное поле, если оно текущее; в однострочном
+                // он по-прежнему записывает форму. Решает `App`: модель не знает, какое поле
+                // многострочное, — это свойство формы, а не клавиши. У панели фильтров полей
+                // многострочных нет, и там Enter применяет отбор, как и раньше.
+                K::Enter if mode == Mode::Form => Some(I::FieldEditor),
                 K::Enter => Some(I::SubmitForm),
                 K::Esc => Some(I::Cancel),
                 _ => None,
@@ -713,6 +724,16 @@ pub struct Field {
     pub value: String,
 }
 
+/// Значение этого поля многострочное: рисуется блоком, а Enter открывает панель правки.
+///
+/// Правило по ИМЕНИ поля, а не флаг в `Field`, по той же причине, по которой имя уже служит
+/// адресом (`self.field("описание")`): второй список тех же имён разошёлся бы с первым на первом
+/// же новом многострочном поле. Список короткий и закрытый: длинный текст в карточке бывает у
+/// описания узла и у комментария, остальные поля — числа, даты и ключи.
+pub fn field_is_multiline(label: &str) -> bool {
+    matches!(label, "описание" | "текст" | "комментарий")
+}
+
 impl State {
     /// Поле, в которое идёт ввод: у формы — текущее, у поиска — строка запроса.
     fn editing_field(&mut self) -> Option<&mut String> {
@@ -947,6 +968,7 @@ impl State {
             I::TemplatesOpen => O::Act(I::TemplatesOpen),
             I::LogFilterNode => O::Act(I::LogFilterNode),
             I::ReserveOpen => O::Act(I::ReserveOpen),
+            I::FieldEditor => O::Act(I::FieldEditor),
             // Панели листает экран, а не модель: предел прокрутки и высоту панели знает кадр.
             // Здесь эти намерения — «ничего не знаю», а не ошибка.
             // Прокрутку двигает приложение: предел и шаг знает кадр, а модель состояния кадра не
@@ -1166,8 +1188,14 @@ mod tests {
             assert_eq!(intent(mode, K::Backspace), Some(I::Erase), "{mode:?}");
             // Enter в форме записывает, в поиске — открывает выбранный результат: одно и то же
             // нажатие в двух режимах значит разное, и это правило живёт в таблице, а не в коде.
+            //
+            // Enter в форме — не «записать», а «углубиться в поле, если оно многострочное».
+            // Какое поле текущее, знает только `App`, поэтому модель отвечает одним намерением,
+            // а решение принимает экран. В поиске Enter по-прежнему запускает поиск.
             let expected = if mode == Mode::Search {
                 I::SearchOpen
+            } else if mode == Mode::Form {
+                I::FieldEditor
             } else {
                 I::SubmitForm
             };
@@ -1304,11 +1332,17 @@ mod tests {
         assert_eq!(intent(Mode::Board, K::Char('B')), Some(I::ToggleBranch));
         // Печатный символ в панели — ввод, а не команда: `q` там буква, а не выход.
         assert_eq!(intent(Mode::Filter, K::Char('q')), Some(I::Type('q')));
+        // В фильтре Enter применяет отбор, а не углубляется в поле: полей коротких в нём нет.
         assert_eq!(intent(Mode::Filter, K::Enter), Some(I::SubmitForm));
         assert_eq!(intent(Mode::Filter, K::Esc), Some(I::Cancel));
         // Многострочный редактор фильтру не нужен: поля короткие.
         assert_eq!(intent(Mode::Filter, K::Ctrl('e')), None);
         assert_eq!(intent(Mode::Form, K::Ctrl('e')), Some(I::EditText));
+        // В форме Enter спрашивает экран: он один знает, многострочное ли текущее поле.
+        assert_eq!(intent(Mode::Form, K::Enter), Some(I::FieldEditor));
+        // Запись в форме — Ctrl+S, так же как в панели правки.
+        assert_eq!(intent(Mode::Form, K::Ctrl('s')), Some(I::SubmitForm));
+        assert_eq!(intent(Mode::Filter, K::Ctrl('s')), None);
     }
 
     /// `p` открывает перенос, `L`/`l` — зависимости: клавиши карточки не спорят между собой.

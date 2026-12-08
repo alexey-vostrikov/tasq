@@ -1372,9 +1372,49 @@ fn draw_form(
     };
     let mut lines: Vec<Line<'_>> = Vec::new();
     for (index, field) in app.state.fields.iter().enumerate() {
-        let marker = if index == app.state.field { ">" } else { " " };
+        let chosen = index == app.state.field;
+        let marker = if chosen { ">" } else { " " };
+        if model::field_is_multiline(&field.label) {
+            // Многострочное значение — блоком, а не строкой. Показывать описание в одну строку
+            // значит показывать переносы вместо текста, и править в такой строке абзац нельзя:
+            // курсор уходит вправо за рамку, а Enter, набранный в однострочном поле, вставки не
+            // делает. Панель правки открывается Enter с этого поля.
+            let mut head = Line::from(format!("{marker} {}", field.label));
+            head = if chosen {
+                head.style(theme.selected_style())
+            } else {
+                head.style(theme.header_style())
+            };
+            lines.push(head);
+            let rows: Vec<&str> = if field.value.is_empty() {
+                vec![""]
+            } else {
+                field.value.lines().collect()
+            };
+            let shown = rows.len().min(BLOCK_ROWS);
+            let body = if chosen {
+                theme.text_style()
+            } else {
+                theme.dim_style()
+            };
+            for row in &rows[..shown] {
+                lines.push(Line::from(format!("    │ {row}")).style(body));
+            }
+            if rows.len() > shown {
+                // Хвост называется числом, а не обрезается молча: иначе «текст кончился» и
+                // «текст не влез» выглядят одинаково, и человек правит по неполной картине.
+                lines.push(
+                    Line::from(format!(
+                        "    │ … ещё {} строк — Enter откроет панель",
+                        rows.len() - shown
+                    ))
+                    .style(theme.dim_style()),
+                );
+            }
+            continue;
+        }
         let mut line = Line::from(format!("{marker} {:<11} {}", field.label, field.value));
-        line = if index == app.state.field {
+        line = if chosen {
             line.style(theme.selected_style())
         } else {
             line.style(theme.text_style())
@@ -1383,8 +1423,10 @@ fn draw_form(
     }
     lines.push(Line::from(""));
     lines.push(
-        Line::from("Tab — следующее поле, Ctrl+E — редактор, Enter — записать, Esc — отменить")
-            .style(theme.dim_style()),
+        Line::from(
+            "Tab — следующее поле, Enter — панель многострочного, Ctrl+S — записать, Esc — отменить",
+        )
+        .style(theme.dim_style()),
     );
     frame.render_widget(
         Paragraph::new(lines).block(with_status(
@@ -2933,6 +2975,12 @@ const AT_RISK_THRESHOLD: f64 = 0.2;
 /// Пять — потому что это ответ на «почему задача здесь», а не отчёт: полная история живёт в
 /// `tasq history`, и она же остаётся единственным местом, где видно всё.
 const HISTORY_IN_CARD: usize = 5;
+
+/// Сколько строк многострочного значения показывать в форме правки.
+///
+/// Шесть: столько влезает в форму вместе с остальными полями на обычном терминале. Остаток
+/// называется числом, а полный текст показывает панель правки — та же, что у описания в карточке.
+const BLOCK_ROWS: usize = 6;
 
 /// Прямоугольник стрелки в заголовке.
 ///

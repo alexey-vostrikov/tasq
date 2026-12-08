@@ -1233,6 +1233,19 @@ impl App {
                 label: "worktree".to_string(),
                 value: node.worktree.clone().unwrap_or_default(),
             },
+            // Исполнитель и метки — те же поля, что правит CLI (`set --assignee`, `--tags`).
+            // Без них экран не умел бы того, что умеет команда, и «правка узла» была бы правдой
+            // наполовину: карточка показывает исполнителя и метки, а поменять их негде.
+            model::Field {
+                label: "исполнитель".to_string(),
+                value: node.assigned_to.clone().unwrap_or_default(),
+            },
+            model::Field {
+                label: "метки".to_string(),
+                // Через запятую, а не JSON: в поле ввода человек пишет список, и разбирать его
+                // будет `submit` — так же, как в `set --tags a,b`.
+                value: node.tags.join(", "),
+            },
         ];
         self.state.field = 0;
         self.state.editing = Some(reference);
@@ -2093,6 +2106,35 @@ impl App {
                 Ok("узел создан")
             }
             Some(reference) => {
+                // Исполнитель и метки правятся теми же полями `Patch`, что у CLI, но
+                // передаются ТОЛЬКО когда значение изменилось: `Some("")` и `Some(&[])` — это
+                // «сними», а не «не трогай». Форма показывает текущее значение, и передавать его
+                // обратно значило бы писать в журнал правку, которой человек не делал (это и
+                // ловил `submitting_an_unchanged_form_does_not_touch_the_node`).
+                let current = crate::node::resolve(conn, project, &reference)?;
+                let assignee_text = self.field("исполнитель").map(str::trim).unwrap_or_default();
+                let assigned_to =
+                    if current.assigned_to.as_deref().unwrap_or_default() == assignee_text {
+                        None
+                    } else {
+                        Some(assignee_text)
+                    };
+                let tags_text = self.field("метки").unwrap_or_default();
+                let tags: Vec<String> = tags_text
+                    .split(',')
+                    .map(|tag| tag.trim().to_string())
+                    .filter(|tag| !tag.is_empty())
+                    .collect();
+                // Сравнение наборов по содержимому, а не по строке: «api,dns» и «api, dns» —
+                // один набор меток, и порядок в поле ввода не должен выглядеть правкой.
+                let tags_changed = {
+                    let mut now: Vec<&String> = tags.iter().collect();
+                    let mut was: Vec<&String> = current.tags.iter().collect();
+                    now.sort();
+                    was.sort();
+                    now != was
+                };
+                let tags_patch = if tags_changed { Some(&tags[..]) } else { None };
                 crate::node::update(
                     conn,
                     project,
@@ -2104,6 +2146,8 @@ impl App {
                         priority,
                         due_date: due,
                         estimated_hours: estimate,
+                        assigned_to,
+                        tags: tags_patch,
                         actor: Some("tui"),
                         ..crate::node::Patch::default()
                     },
@@ -2329,6 +2373,21 @@ impl App {
         }
         // Формы открываются до выбора строки: создание узла не требует узла под курсором.
         match intent {
+            // Печать в многострочное поле формы не вставляет символ: он ушёл бы в конец одной
+            // строки, то есть в однострочную правку абзаца — ровно то, чего быть не должно.
+            // Вместо тихой потери нажатия называется клавиша, которая действительно правит.
+            Intent::Type(_)
+                if self.state.mode == Mode::Form
+                    && self
+                        .state
+                        .fields
+                        .get(self.state.field)
+                        .map(|field| model::field_is_multiline(&field.label))
+                        .unwrap_or(false) =>
+            {
+                self.say("это поле правится в панели: Enter");
+                return Outcome::Redraw;
+            }
             Intent::Create => {
                 self.open_create();
                 return Outcome::Redraw;
@@ -2352,6 +2411,25 @@ impl App {
             Intent::EditText => {
                 self.open_editor();
                 return Outcome::Redraw;
+            }
+            Intent::FieldEditor => {
+                // Enter в форме значит две разные вещи, и разница видна только по текущему полю:
+                // в многострочном он открывает панель правки, в однострочном — записывает форму
+                // (так было и раньше, и ломать привычку незачем).
+                let label = self
+                    .state
+                    .fields
+                    .get(self.state.field)
+                    .map(|field| field.label.clone());
+                match label {
+                    Some(label) if model::field_is_multiline(&label) => {
+                        self.open_editor();
+                        return Outcome::Redraw;
+                    }
+                    // Панель фильтров Enter'ом применяет фильтр, а не записывает базу: у неё
+                    // поля короткие, и `SubmitForm` для неё значит «применить».
+                    _ => return self.perform(conn, project, Intent::SubmitForm),
+                }
             }
             Intent::EditComment(index) => {
                 // Номер удалённого комментария возвращает текст: правки в удалённом нет, а номер
@@ -6594,5 +6672,127 @@ mod tests {
         let page_down = Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(app.step(page_down), Outcome::Ignored);
         assert_eq!(app.state.card_scroll, 0);
+    }
+
+    /// В форме правки описание занимает несколько строк экрана, а не одну.
+    ///
+    /// Проверяется кадром, а не полями: беда была именно в отрисовке — текст лежал в строке,
+    /// уезжал за рамку, и «править абзац» означало править его невидящим.
+    #[test]
+    fn the_edit_form_shows_the_description_as_a_block() {
+        let (mut conn, project) = simple("form-block");
+        let description = "первая строка\nвторая строка\nтретья строка";
+        crate::node::update(
+            &mut conn,
+            &project,
+            "1",
+            crate::node::Patch {
+                description: Some(description),
+                ..crate::node::Patch::default()
+            },
+        )
+        .expect("описание");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-block");
+        app.open_edit(&conn, &project).expect("открыть правку");
+
+        let frame = crate::tui::render_once_sized(&app, 100, false);
+        for line in description.lines() {
+            assert!(
+                frame.contains(line),
+                "строка описания не видна в форме: {line:?}\n{frame}"
+            );
+        }
+        // Отрицательный прогон внутри проверки: описание не влезло в одну строку с подписью —
+        // иначе три строки текста склеились бы в строку «описание … первая».
+        assert!(
+            !frame.contains("описание первая строка"),
+            "описание осталось однострочным полем:\n{frame}"
+        );
+    }
+
+    /// Enter с многострочного поля открывает панель, с однострочного — записывает форму.
+    #[test]
+    fn enter_opens_the_panel_for_multiline_and_saves_for_a_single_line() {
+        let (mut conn, project) = simple("form-enter");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-enter");
+        app.open_edit(&conn, &project).expect("открыть правку");
+
+        // Поле «описание» — многострочное: Enter углубляется в панель.
+        app.state.field = app
+            .state
+            .fields
+            .iter()
+            .position(|field| field.label == "описание")
+            .expect("поле описания");
+        app.perform(&mut conn, &project, Intent::FieldEditor);
+        assert_eq!(
+            app.state.mode,
+            Mode::Editor,
+            "Enter на описании не открыл панель"
+        );
+
+        // Вторая половина проверяется на свежем экране: выход из панели сам по себе —
+        // отдельное поведение (там Esc спрашивает подтверждение), и мешать его с проверкой
+        // Enter значило бы получить тест, который краснеет не там, где сломалось.
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut fresh = App::with_session(board, "sess-enter-2");
+        fresh.open_edit(&conn, &project).expect("открыть правку");
+        // Поле «название» — однострочное: запись формы, как и раньше.
+        fresh.state.field = fresh
+            .state
+            .fields
+            .iter()
+            .position(|field| field.label == "название")
+            .expect("поле названия");
+        fresh.perform(&mut conn, &project, Intent::FieldEditor);
+        assert_eq!(
+            fresh.state.mode,
+            Mode::Board,
+            "Enter на названии не записал форму"
+        );
+    }
+
+    /// Исполнитель и метки правятся с экрана теми же полями, что `set --assignee/--tags`.
+    #[test]
+    fn the_edit_form_writes_the_assignee_and_the_tags() {
+        let (mut conn, project) = simple("form-assignee");
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut app = App::with_session(board, "sess-assignee");
+        app.open_edit(&conn, &project).expect("открыть правку");
+        for (label, value) in [("исполнитель", "agent-a"), ("метки", "api, dns")] {
+            let index = app
+                .state
+                .fields
+                .iter()
+                .position(|field| field.label == label)
+                .unwrap_or_else(|| panic!("в форме нет поля {label}"));
+            app.state.fields[index].value = value.to_string();
+        }
+        app.perform(&mut conn, &project, Intent::SubmitForm);
+
+        let node = crate::node::resolve(&conn, &project, "1").expect("узел");
+        assert_eq!(node.assigned_to.as_deref(), Some("agent-a"), "исполнитель");
+        assert_eq!(
+            node.tags,
+            vec!["api".to_string(), "dns".to_string()],
+            "метки"
+        );
+
+        // Отрицательный прогон: очистка полей снимает и исполнителя, и метки — «пусто в поле»
+        // значит «снять», а не «оставить как было».
+        let board = crate::overview::board(&conn, &project).expect("board");
+        let mut again = App::with_session(board, "sess-assignee-2");
+        again.open_edit(&conn, &project).expect("правка");
+        for field in &mut again.state.fields {
+            if field.label == "исполнитель" || field.label == "метки" {
+                field.value.clear();
+            }
+        }
+        again.perform(&mut conn, &project, Intent::SubmitForm);
+        let node = crate::node::resolve(&conn, &project, "1").expect("узел");
+        assert!(node.assigned_to.is_none(), "исполнитель не снят");
+        assert!(node.tags.is_empty(), "метки не сняты");
     }
 }
