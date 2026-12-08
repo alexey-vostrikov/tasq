@@ -446,6 +446,46 @@ pub fn check_limit(existing: i64, adding: i64) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Строка ресурса разбирается в вид и значение, а голая строка становится логическим ключом.
+    ///
+    /// Разбор общий для агента и экрана: MCP зовёт его же, и именно поэтому он здесь, а не в
+    /// обработчике. Тест держит три вещи, которые легко сломать, «улучшая» разбор: префикс
+    /// узнаётся только из закрытого списка (иначе `path:` в имени файла съедалось бы), пробелы
+    /// по краям значения снимаются, а строка без префикса не теряется.
+    #[test]
+    fn a_resource_spec_is_a_kind_and_a_value() {
+        let path = Resource::parse_spec("path:src/api");
+        assert_eq!(path.kind, Kind::Path);
+        assert_eq!(path.value, "src/api");
+
+        let glob = Resource::parse_spec("glob:src/**/*.rs");
+        assert_eq!(glob.kind, Kind::Glob);
+        assert_eq!(glob.value, "src/**/*.rs");
+
+        // `port:` — НЕ вид ресурса: видами объявлены только path, glob и logical, и `port:8080`
+        // остаётся логическим ключом целиком. Так и печатает справка: логический ключ — это
+        // свободная строка, а префикс `port:` в ней просто часть имени.
+        let port = Resource::parse_spec("port:8080");
+        assert_eq!(port.kind, Kind::Logical);
+        assert_eq!(port.value, "port:8080");
+
+        // Значение обрезается: пробел после двоеточия человек ставит машинально, а путь с
+        // ведущим пробелом не совпадёт ни с одним реальным файлом.
+        assert_eq!(Resource::parse_spec("path:  src/web ").value, "src/web");
+
+        // Без известного префикса строка — логический ключ целиком, а не путь: угадывать по
+        // виду строки значило бы менять смысл ресурса от того, есть ли в нём точка.
+        let bare = Resource::parse_spec("миграция-схемы");
+        assert_eq!(bare.kind, Kind::Logical);
+        assert_eq!(bare.value, "миграция-схемы");
+
+        // Двоеточие в чужом префиксе не делает его видом: `ip:10.0.0.1` — логический ключ.
+        let unknown = Resource::parse_spec("ip:10.0.0.1");
+        assert_eq!(unknown.kind, Kind::Logical);
+        assert_eq!(unknown.value, "ip:10.0.0.1");
+        assert_eq!(unknown.key(), "logical:ip:10.0.0.1");
+    }
+
     #[test]
     fn path_overlap_respects_segment_boundaries() {
         assert!(paths_overlap("src/api", "src/api/handlers.rs"));

@@ -3150,6 +3150,138 @@ mod tests {
         assert_eq!(age("не время", now), "");
     }
 
+    /// Каждый экран-панель рисуется и называет себя заголовком.
+    ///
+    /// Проверяется кадром, а не полями: панель без отрисовки — это клавиша, которая открывает
+    /// пустоту. Один тест на пять экранов, потому что проверка одна и та же («кадр содержит
+    /// заголовок») и второй такой же тест ничего не добавил бы.
+    #[test]
+    fn every_panel_draws_its_own_title() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: vec![overview::BoardColumn {
+                status: "todo".to_string(),
+                count: 1,
+                rows: vec![overview::BoardRow {
+                    dot_id: "DEMO-1".to_string(),
+                    title: "первая задача".to_string(),
+                    priority: "high".to_string(),
+                    due_date: None,
+                    days_overdue: 0,
+                    lease_holder: None,
+                    progress: "0%".to_string(),
+                    deleted: false,
+                }],
+            }],
+            overdue: 0,
+            leased: 0,
+            open: 1,
+            done: 0,
+            incomplete: 0,
+        };
+        for (mode, title) in [
+            (model::Mode::Holdings, "держатели"),
+            (model::Mode::Next, "что дальше"),
+            (model::Mode::Log, "журнал"),
+            (model::Mode::Overview, "обзор"),
+            (model::Mode::Templates, "шаблоны"),
+        ] {
+            let mut app = app::App::new(board.clone());
+            app.state.mode = mode;
+            let frame = render_once_sized(&app, 100, false);
+            assert!(
+                frame.contains(title),
+                "панель {mode:?} не назвала себя в кадре:\n{frame}"
+            );
+        }
+    }
+
+    /// Пустые панели говорят «пусто» словами, а не показывают пустоту.
+    ///
+    /// Разница практическая: пустой кадр без подписи читается как «нажатие не сработало», и
+    /// человек жмёт второй раз.
+    #[test]
+    fn an_empty_panel_says_why_it_is_empty() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        };
+        for (mode, phrase) in [
+            (model::Mode::Holdings, "живых аренд нет"),
+            (model::Mode::Next, "брать нечего"),
+            (model::Mode::Log, "журнал пуст"),
+            (model::Mode::Templates, "шаблонов нет"),
+        ] {
+            let mut app = app::App::new(board.clone());
+            app.state.mode = mode;
+            let frame = render_once_sized(&app, 100, false);
+            assert!(
+                frame.contains(phrase),
+                "пустая панель {mode:?} не объяснила пустоту:\n{frame}"
+            );
+        }
+    }
+
+    /// Панель держателей показывает остаток аренды словами, а истёкшую — словом «истекла».
+    ///
+    /// Остаток считается от часов, поэтому фиксируется не число, а то, что строка вообще есть и
+    /// что просроченная аренда не печатается отрицательным числом: «-3 мин» читается как ошибка.
+    #[test]
+    fn the_holders_panel_speaks_about_the_time_left() {
+        let board = overview::Board {
+            project: "DEMO".to_string(),
+            columns: Vec::new(),
+            overdue: 0,
+            leased: 0,
+            open: 0,
+            done: 0,
+            incomplete: 0,
+        };
+        let mut app = app::App::new(board);
+        let future = crate::db::iso_at(time::OffsetDateTime::now_utc() + time::Duration::hours(2));
+        let past = crate::db::iso_at(time::OffsetDateTime::now_utc() - time::Duration::hours(1));
+        app.holdings = vec![
+            crate::lease::Holding {
+                dot_id: "DEMO-1".to_string(),
+                holder: "agent-a".to_string(),
+                attempt_no: 1,
+                started_at: past.clone(),
+                expires_at: future,
+                ttl_seconds: 7200,
+                reservations: vec!["path:src/api".to_string()],
+            },
+            crate::lease::Holding {
+                dot_id: "DEMO-2".to_string(),
+                holder: "agent-b".to_string(),
+                attempt_no: 2,
+                started_at: past.clone(),
+                expires_at: past,
+                ttl_seconds: 3600,
+                reservations: Vec::new(),
+            },
+        ];
+        app.state.mode = model::Mode::Holdings;
+        let frame = render_once_sized(&app, 120, false);
+        assert!(frame.contains("осталось"), "остаток не назван:\n{frame}");
+        assert!(
+            frame.contains("истекла"),
+            "истёкшая аренда не названа:\n{frame}"
+        );
+        assert!(
+            !frame.contains("осталось -"),
+            "истёкшая аренда напечатана отрицательным числом:\n{frame}"
+        );
+        assert!(
+            frame.contains("path:src/api"),
+            "ресурсы не показаны:\n{frame}"
+        );
+    }
+
     /// Кадр действительно содержит доску: ключ проекта, шапку и строку узла.
     ///
     /// Проверяется по буферу, а не по пикселям: раскладку смотреть глазами, а утверждать надо
